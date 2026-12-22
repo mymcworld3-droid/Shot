@@ -64,10 +64,45 @@ button,input{font:inherit}button{cursor:pointer;color:inherit;border:1px solid v
 .upgrade-row button:not(:disabled):hover{background:color-mix(in srgb,var(--rank-color) 35%,#182938);border-color:var(--rank-color)}
 .upgrade-row button[data-maxed="true"]{color:#a4c8b7}
 .upgrade-status{position:absolute;bottom:calc(100% + 5px);right:0;max-width:100%;margin:0;padding:5px 7px;border-radius:5px;border:1px solid #a47850;background:#30271fee;color:#ffdcad;font-size:.68rem;line-height:1.35;white-space:normal;pointer-events:none}
-/* Keep the boss and control hint separate from the lower-right upgrade stack. */
-.boss-panel{left:max(12px,env(safe-area-inset-left));bottom:max(52px,calc(env(safe-area-inset-bottom) + 44px));transform:none;width:min(340px,calc(100% - var(--upgrade-width) - var(--upgrade-right) - max(12px,env(safe-area-inset-left)) - 10px))}
+/* Boss status sits at the top, between the player HUD and return control. */
+.boss-panel{top:max(14px,env(safe-area-inset-top));bottom:auto;left:calc(max(14px,env(safe-area-inset-left)) + min(290px,65vw) + 8px);right:calc(max(14px,env(safe-area-inset-right)) + 112px);transform:none;width:auto;max-width:340px;margin-inline:auto}
+@media(min-width:900px){.boss-panel{left:50%;right:auto;transform:translateX(-50%);width:min(340px,calc(100% - 620px));margin:0}}
+@media(max-width:760px){.boss-panel{left:calc(max(14px,env(safe-area-inset-left)) + min(220px,62vw) + 8px)}}
+@media(max-width:540px) and (orientation:portrait){
+  .boss-panel{top:max(10px,env(safe-area-inset-top));left:50%;right:auto;transform:translateX(-50%);width:min(340px,calc(100% - 24px));margin:0}
+  #gameScreen.boss-active .battle-hud{top:calc(max(14px,env(safe-area-inset-top)) + 48px)}
+  #gameScreen.boss-active .battle-right{top:calc(69px + 48px)}
+}
+/* Keep controls clear of the lower-right upgrade stack. */
 .battle-hint,.touch-hint{left:max(12px,env(safe-area-inset-left));right:auto;bottom:var(--upgrade-bottom);transform:none;max-width:calc(100% - var(--upgrade-width) - var(--upgrade-right) - max(12px,env(safe-area-inset-left)) - 7px);white-space:normal;line-height:1.2}
 @media(max-width:760px){.xp-row{font-size:.67rem;margin-top:7px}.xp-track{margin:4px 0 1px}.upgrade-meter{padding:0 4px;gap:2px}.upgrade-label{font-size:.68rem}.upgrade-rank{font-size:.61rem}.upgrade-key{display:none}.boss-panel{padding:7px 8px}.boss-top{flex-wrap:wrap;gap:3px 5px;font-size:.75rem}.boss-top span:nth-child(2){font-size:.58rem}.boss-top span:last-child{font-size:.67rem}.battle-hint,.touch-hint{padding:6px;font-size:.64rem}}
 @media(pointer:coarse),(any-pointer:coarse){#gameScreen{--upgrade-row-height:34px}.upgrade-key{display:none}}
 @media(orientation:landscape) and (max-height:540px){#gameScreen{--upgrade-row-height:28px;--upgrade-width:min(220px,36vw)}.upgrade-panel{padding:5px}.upgrade-heading{padding-bottom:3px}.battle-right{top:65px}.minimap-panel{width:82px}.kill-feed{position:absolute;top:0;right:calc(100% + 7px);width:max-content;max-width:25vw;max-height:65px;overflow:hidden}}
 @media(orientation:landscape) and (max-height:370px){#gameScreen{--upgrade-row-height:25px;--upgrade-bottom:max(7px,env(safe-area-inset-bottom))}.minimap-panel{width:60px;padding:4px;font-size:.57rem;gap:3px}.battle-right{top:61px}.kill-feed{max-height:34px}.upgrade-heading h2{font-size:.68rem}}
+
+
+/* Lv.5 specialization — a non-modal choice, leaving the arena playable. */
+.branch-panel{position:absolute;left:max(12px,env(safe-area-inset-left));bottom:var(--upgrade-bottom);width:min(260px,calc(100% - var(--upgrade-width) - var(--upgrade-right) - max(12px,env(safe-area-inset-left)) - 10px));z-index:2;pointer-events:auto;touch-action:none}
+#gameScreen.has-branch-ui .battle-hint{display:none}
+.branch-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;padding:8px 9px;gap:4px;border:1px solid #74cfc8;border-radius:7px;background:linear-gradient(110deg,#19424a,#14303c);font-size:.78rem;font-weight:800;color:#d0fff4;box-shadow:0 0 12px #5be8d333}
+.branch-toggle b{font-size:.7rem;color:#9ceadc}
+.branch-options{display:grid;gap:4px;margin-bottom:5px;padding:6px;border:1px solid #476c81;border-radius:8px;background:#101e2dec;box-shadow:0 5px 20px #0005}
+.branch-instruction{font-size:.62rem;line-height:1.3;margin:0 2px 2px;color:#b5cbd8}
+.branch-list{display:grid;gap:4px}
+.branch-choice{display:grid;gap:2px;min-width:0;text-align:left;border:1px solid #456176;border-left:3px solid var(--branch-accent);border-radius:5px;background:#182a3a;padding:5px 7px;font-size:.68rem;line-height:1.16;touch-action:none}
+.branch-choice strong{color:var(--branch-accent);font-size:.78rem}
+.branch-bonus{color:#eefaff;font-weight:700}
+.branch-tradeoff{color:#c0b7ae}
+#branchStatus{margin:1px 2px 0;font-size:.65rem;color:#ffdbab;line-height:1.3}
+.branch-chosen{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:7px 9px;border:1px solid #49616f;border-radius:7px;background:#101f2cda;font-size:.68rem;color:#b5cbd8}
+.branch-chosen strong{color:var(--branch-accent);white-space:nowrap;font-size:.79rem}
+@media(orientation:landscape) and (max-height:430px){
+  .branch-options{padding:4px;gap:3px}.branch-list{gap:3px}.branch-choice{grid-template-columns:1fr auto;gap:1px 4px;padding:4px 6px;font-size:.64rem}.branch-choice strong{font-size:.73rem;grid-column:1/-1}.branch-tradeoff{text-align:right}.branch-instruction{font-size:.59rem}.branch-toggle{padding:6px 8px}
+}
+@media(max-width:350px){.branch-toggle{font-size:.68rem;padding:7px 6px}.branch-choice{padding:5px}.branch-choice strong{font-size:.73rem}.branch-instruction{font-size:.57rem}.branch-chosen{padding:7px 6px;font-size:.61rem}.branch-chosen strong{font-size:.71rem}}
+@media(orientation:landscape) and (max-height:370px){
+  .branch-choice{grid-template-columns:72px minmax(0,1fr);padding:3px 5px;line-height:1.1}
+  .branch-choice strong{grid-column:1;grid-row:1/3;align-self:center}
+  .branch-bonus,.branch-tradeoff{grid-column:2;text-align:left}
+  .branch-options{padding:3px;margin-bottom:3px}.branch-list{gap:2px}.branch-toggle{padding:5px 7px}
+}

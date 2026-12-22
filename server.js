@@ -36,8 +36,8 @@ const players=new Map(),bots=new Map(),projectiles=new Map(),botRespawn=new Map(
 const FRAME=1000/60,MAX_REWIND=180;
 const send=(ws,data)=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(data));};
 function broadcast(data,exclude=null){for(const ws of wss.clients){if(ws!==exclude&&ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<512*1024)send(ws,data);}}
-function publicPlayer(p){return {id:p.id,displayName:R.hiddenName(p.name),x:p.x,y:p.y,directionX:p.directionX,directionY:p.directionY,hp:p.hp,maxHp:p.stats.maxHp,level:p.progress.level,color:p.color,streak:p.streak,botsDefeated:p.botsDefeated||0,bossesDefeated:p.bossesDefeated||0};}
-function progression(p){return {level:p.progress.level,xp:p.progress.xp,xpNeeded:R.xpNeeded(p.progress.level),points:p.progress.points,upgrades:{...p.progress.upgrades},stats:{...p.stats}};}
+function publicPlayer(p){return {id:p.id,displayName:R.hiddenName(p.name),x:p.x,y:p.y,directionX:p.directionX,directionY:p.directionY,hp:p.hp,maxHp:p.stats.maxHp,level:p.progress.level,branch:p.progress.branch,color:p.color,streak:p.streak,botsDefeated:p.botsDefeated||0,bossesDefeated:p.bossesDefeated||0};}
+function progression(p){return {level:p.progress.level,xp:p.progress.xp,xpNeeded:R.xpNeeded(p.progress.level),points:p.progress.points,branch:p.progress.branch,upgrades:{...p.progress.upgrades},stats:{...p.stats}};}
 function reward(p,target){
   if(p.kind==='bot')return;
   const amount=R.XP_REWARDS[target],levels=R.awardXP(p.progress,amount);
@@ -54,6 +54,21 @@ function upgrade(p,data){
     broadcast({type:'playerUpdate',player:publicPlayer(p)},p.ws);
   }
   send(p.ws,{type:'upgradeResult',requestId,accepted,progress:progression(p),hp:p.hp});
+}
+function chooseBranch(p,data){
+  const requestId=data.requestId;
+  if(!Number.isSafeInteger(requestId)||requestId<=p.lastBranchId)return;
+  p.lastBranchId=requestId;
+  const oldMax=p.stats.maxHp,accepted=R.chooseBranch(p.progress,data.branch);
+  if(accepted){
+    p.stats=R.statsFor(p.name,p.progress);
+    // A smaller health pool clamps HP instead of dealing damage; the larger
+    // pool grants only its added capacity, not a complete heal.
+    p.hp=Math.min(p.stats.maxHp,p.hp+Math.max(0,p.stats.maxHp-oldMax));
+    p.moveCredit=Math.min(p.moveCredit,p.stats.move*8);
+    broadcast({type:'playerUpdate',player:publicPlayer(p)},p.ws);
+  }
+  send(p.ws,{type:'branchResult',requestId,accepted,progress:progression(p),hp:p.hp});
 }
 function botSnapshot(){return {type:'botsUpdate',bots:[...bots.values()].map(b=>AI.publicBot(b))};}
 function publicProjectile(p){const {history,endedAt,...data}=p;return data;}
@@ -153,7 +168,7 @@ wss.on('connection',ws=>{
       const point=spawn();if(!point)return send(ws,{type:'joinRejected',message:'戰場已滿，請稍後再試'});
       const name=typeof data.displayName==='string'?data.displayName.slice(0,32):'';
       const displayName=name.trim()?name:'訪客'+Math.floor(1000+Math.random()*9000),stats=R.statsFor(displayName,ws.progress);
-      const p={...point,id:randomUUID(),name:displayName,color:R.colors.includes(data.color)?data.color:R.colors[0],directionX:1,directionY:0,hp:stats.maxHp,stats,progress:ws.progress,streak:0,botsDefeated:0,bossesDefeated:0,lastHitAt:Date.now(),lastUpdate:Date.now(),moveCredit:stats.move*8,lastMoveSeq:0,lastShoot:0,lastShotId:0,lastUpgradeId:0,ws};
+      const p={...point,id:randomUUID(),name:displayName,color:R.colors.includes(data.color)?data.color:R.colors[0],directionX:1,directionY:0,hp:stats.maxHp,stats,progress:ws.progress,streak:0,botsDefeated:0,bossesDefeated:0,lastHitAt:Date.now(),lastUpdate:Date.now(),moveCredit:stats.move*8,lastMoveSeq:0,lastShoot:0,lastShotId:0,lastUpgradeId:0,lastBranchId:0,ws};
       ws.playerId=p.id;players.set(p.id,p);
       send(ws,{type:'joinAck',id:p.id,player:publicPlayer(p),shotProfile:p.stats,progress:progression(p)});snapshot(ws);
       broadcast({type:'playerJoined',player:publicPlayer(p)},ws);return;
@@ -162,6 +177,7 @@ wss.on('connection',ws=>{
     if(!p||p.ws!==ws)return;
     if(data.type==='playerLeave'){leave(ws);snapshot(ws);return;}
     if(data.type==='upgrade'){upgrade(p,data);return;}
+    if(data.type==='chooseBranch'){chooseBranch(p,data);return;}
     // Trust only the player belonging to this WebSocket. Clients cannot report damage or delete players.
     if(data.type==='playerUpdate'){
       if(!Number.isFinite(data.x)||!Number.isFinite(data.y))return;
