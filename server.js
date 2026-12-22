@@ -32,11 +32,14 @@ const server = http.createServer((req,res)=>{
 });
 const wss=new WebSocket.Server({server,maxPayload:8192});
 const players=new Map(),bots=new Map(),projectiles=new Map(),botRespawn=new Map();
+const FRAME=1000/60,MAX_REWIND=180;
 const send=(ws,data)=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(data));};
 function broadcast(data,exclude=null){for(const ws of wss.clients){if(ws!==exclude&&ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<512*1024)send(ws,data);}}
 function publicPlayer(p){return {id:p.id,displayName:R.hiddenName(p.name),x:p.x,y:p.y,directionX:p.directionX,directionY:p.directionY,hp:p.hp,color:p.color,streak:p.streak,botsDefeated:p.botsDefeated||0};}
 function botSnapshot(){return {type:'botsUpdate',bots:[...bots.values()].map(b=>AI.publicBot(b))};}
-function snapshot(ws){send(ws,{type:'currentPlayers',players:[...players.values()].map(publicPlayer)});send(ws,botSnapshot());send(ws,{type:'projectilesUpdate',projectiles:[...projectiles.values()]});}
+function publicProjectile(p){const {history,endedAt,...data}=p;return data;}
+function projectileSnapshot(){return {type:'projectilesUpdate',projectiles:[...projectiles.values()].filter(p=>!p.endedAt).map(publicProjectile)};}
+function snapshot(ws){send(ws,{type:'currentPlayers',players:[...players.values()].map(publicPlayer)});send(ws,botSnapshot());send(ws,projectileSnapshot());}
 function spawn(){
   for(let i=0;i<150;i++){
     const x=300+Math.random()*600,y=300+Math.random()*600;
@@ -76,16 +79,20 @@ function hit(victim,proj){
     leave(victim.ws,false);
   }
 }
-function shoot(p,dx,dy){
+function shoot(p,dx,dy,requestId){
   const now=Date.now(),d=R.direction(dx,dy),isBot=p.kind==='bot';
-  if(!d||now-p.lastShoot<(isBot?100:R.PACE.fireCooldown))return;
-  p.lastShoot=now;p.directionX=d.x;p.directionY=d.y;
-  const a=isBot?{damage:AI.CONFIG.damage,radius:4,speed:AI.CONFIG.bulletSpeed,spread:1}:R.abilities(p.name),angle=Math.atan2(d.y,d.x),spread=35*Math.PI/180;
-  for(let i=0;i<a.spread;i++){
-    const theta=a.spread===1?angle:angle-spread/2+spread*i/(a.spread-1);
-    const proj={id:randomUUID(),x:p.x,y:p.y,directionX:Math.cos(theta),directionY:Math.sin(theta),playerId:p.id,radius:a.radius,speed:a.speed,damage:a.damage,bounces:0,color:p.color,createdAt:now,source:isBot?'bot':'player'};
-    projectiles.set(proj.id,proj);broadcast({type:'projectileCreated',projectile:proj});
+  const shotId=!isBot&&Number.isSafeInteger(requestId)&&requestId>0?requestId:null;
+  if(shotId!==null&&shotId<=p.lastShotId)return;
+  if(shotId!==null)p.lastShotId=shotId;
+  if(!d||now-p.lastShoot<(isBot?100:R.PACE.fireCooldown)){
+    if(shotId!==null)send(p.ws,{type:'shotRejected',shotId});return;
   }
+  p.lastShoot=now;p.directionX=d.x;p.directionY=d.y;
+  const a=isBot?{damage:AI.CONFIG.damage,radius:4,speed:AI.CONFIG.bulletSpeed,spread:1}:R.abilities(p.name);
+  R.shotDirections(d.x,d.y,a.spread).forEach((v,pellet)=>{
+    const proj={id:randomUUID(),x:p.x,y:p.y,directionX:v.x,directionY:v.y,playerId:p.id,radius:a.radius,speed:a.speed,damage:a.damage,bounces:0,color:p.color,createdAt:now,source:isBot?'bot':'player',shotId,pellet,history:[{at:now,x:p.x,y:p.y}]};
+    projectiles.set(proj.id,proj);broadcast({type:'projectileCreated',projectile:publicProjectile(proj)});
+  });
 }
 function updateBots(now){
   if(!players.size||!BOT_COUNT)return;
@@ -98,20 +105,29 @@ function updateBots(now){
   for(const bot of bots.values())AI.updateBot(bot,players,now,shoot);
 }
 wss.on('connection',ws=>{
-  ws.isAlive=true;ws.on('pong',()=>ws.isAlive=true);
+  ws.isAlive=true;ws.rtt=0;ws.lastPong=Date.now();
+  ws.on('pong',payload=>{
+    ws.isAlive=true;ws.lastPong=Date.now();
+    if(String(payload)===String(ws.probeAt)){
+      const rtt=Date.now()-ws.probeAt;
+      if(rtt>=0&&rtt<5000)ws.rtt=ws.rtt?ws.rtt*.75+rtt*.25:rtt;
+    }
+  });
+  ws.probeAt=Date.now();ws.ping(String(ws.probeAt));
   ws.on('error',()=>{});
   snapshot(ws);
   ws.on('message',raw=>{
     let data;try{data=JSON.parse(raw);}catch{return;}
     if(!data||typeof data!=='object')return;
     if(data.type==='spectateHello'){snapshot(ws);return;}
+    if(data.type==='netPing'){if(Number.isFinite(data.sent))send(ws,{type:'netPong',sent:data.sent,serverRewind:Math.min(MAX_REWIND,Math.round(ws.rtt/2))});return;}
     if(data.type==='playerJoin'){
       if(players.has(ws.playerId))return send(ws,{type:'joinRejected',message:'你已在戰場中'});
       const point=spawn();if(!point)return send(ws,{type:'joinRejected',message:'戰場已滿，請稍後再試'});
       const name=typeof data.displayName==='string'?data.displayName.slice(0,32):'';
-      const p={...point,id:randomUUID(),name:name.trim()?name:'訪客'+Math.floor(1000+Math.random()*9000),color:R.colors.includes(data.color)?data.color:R.colors[0],directionX:1,directionY:0,hp:10,streak:0,botsDefeated:0,lastHitAt:Date.now(),lastUpdate:Date.now(),lastShoot:0,ws};
+      const p={...point,id:randomUUID(),name:name.trim()?name:'訪客'+Math.floor(1000+Math.random()*9000),color:R.colors.includes(data.color)?data.color:R.colors[0],directionX:1,directionY:0,hp:10,streak:0,botsDefeated:0,lastHitAt:Date.now(),lastUpdate:Date.now(),moveCredit:R.PACE.move*8,lastMoveSeq:0,lastShoot:0,lastShotId:0,ws};
       ws.playerId=p.id;players.set(p.id,p);
-      send(ws,{type:'joinAck',id:p.id,player:publicPlayer(p)});snapshot(ws);
+      send(ws,{type:'joinAck',id:p.id,player:publicPlayer(p),shotProfile:R.abilities(p.name)});snapshot(ws);
       broadcast({type:'playerJoined',player:publicPlayer(p)},ws);return;
     }
     const p=players.get(ws.playerId);
@@ -121,18 +137,23 @@ wss.on('connection',ws=>{
     if(data.type==='playerUpdate'){
       if(!Number.isFinite(data.x)||!Number.isFinite(data.y))return;
       const now=Date.now(),elapsed=now-p.lastUpdate;
-      if(elapsed<12)return;
+      const seq=Number.isSafeInteger(data.seq)&&data.seq>0?data.seq:null;
+      if(seq!==null&&seq<=p.lastMoveSeq)return;
+      if(seq!==null)p.lastMoveSeq=seq;
       p.lastUpdate=now;
       const dx=data.x-p.x,dy=data.y-p.y,dist=Math.hypot(dx,dy);
-      // Match the shared movement pace, leaving a small allowance for packet timing.
-      const allowed=Math.min(80,R.PACE.move*(elapsed/(1000/60)+1.5)),factor=dist>allowed?allowed/dist:1;
-      R.movePlayer(p,dx*factor,dy*factor);
+      // A bounded movement budget tolerates short packet bursts without allowing
+      // a new speed bonus on every packet. Collision remains authoritative.
+      p.moveCredit=Math.min(R.PACE.move*8,p.moveCredit+R.PACE.move*elapsed/FRAME);
+      const allowed=p.moveCredit,factor=dist>allowed?allowed/dist:1;
+      const ox=p.x,oy=p.y;R.movePlayer(p,dx*factor,dy*factor);
+      p.moveCredit=Math.max(0,p.moveCredit-Math.hypot(p.x-ox,p.y-oy));
       const d=R.direction(data.directionX,data.directionY);
       if(d){p.directionX=d.x;p.directionY=d.y;}
       broadcast({type:'playerUpdate',player:publicPlayer(p)},ws);
       send(ws,{type:'positionAck',x:p.x,y:p.y,seq:data.seq});return;
     }
-    if(data.type==='shoot')shoot(p,data.directionX,data.directionY);
+    if(data.type==='shoot')shoot(p,data.directionX,data.directionY,data.shotId);
   });
   ws.on('close',()=>leave(ws));
 });
@@ -142,21 +163,34 @@ setInterval(()=>{
   const now=Date.now();
   updateBots(now);
   for(const [id,p] of projectiles){
-    if(!R.stepProjectile(p)||now-p.createdAt>15000){destroyProjectile(id);continue;}
-    const targets=p.source==='bot'?players.values():[...players.values(),...bots.values()];
-    for(const victim of targets){
-      if(victim.id!==p.playerId&&Math.hypot(p.x-victim.x,p.y-victim.y)<(victim.radius||R.PLAYER_RADIUS)+p.radius){
-        hit(victim,p);break;
+    if(!p.endedAt){
+      if(!R.stepProjectile(p)||now-p.createdAt>15000)p.endedAt=now;
+      else{
+        p.history.push({at:now,x:p.x,y:p.y});
+        while(p.history.length>2&&p.history[1].at<now-MAX_REWIND-40)p.history.shift();
       }
     }
+    const targets=p.source==='bot'?players.values():[...players.values(),...bots.values()];
+    for(const victim of targets){
+      if(victim.id===p.playerId)continue;
+      // Match a human's most recently received, validated position to the
+      // corresponding earlier bullet point rather than their stale position
+      // against a bullet at the present instant. Never trust client hit claims.
+      const rewind=victim.kind==='bot'?0:Math.min(MAX_REWIND,victim.ws.rtt/2+Math.min(35,Math.max(0,now-victim.lastUpdate)));
+      const at=now-rewind;
+      if(p.endedAt&&at>=p.endedAt)continue;
+      const point=victim.kind==='bot'?p:R.historicalPoint(p.history,at);
+      if(point&&Math.hypot(point.x-victim.x,point.y-victim.y)<(victim.radius||R.PLAYER_RADIUS)+p.radius){hit(victim,p);break;}
+    }
+    if(p.endedAt&&now-p.endedAt>MAX_REWIND)destroyProjectile(id);
   }
-  if(now>=nextSnapshot){nextSnapshot=now+50;broadcast({type:'projectilesUpdate',projectiles:[...projectiles.values()]});if(BOT_COUNT&&players.size)broadcast(botSnapshot());}
+  if(now>=nextSnapshot){nextSnapshot=now+50;broadcast(projectileSnapshot());if(BOT_COUNT&&players.size)broadcast(botSnapshot());}
 },interval);
 setInterval(()=>{
   const now=Date.now();for(const p of players.values()){
     if(p.hp<10&&now-p.lastHitAt>=3000){p.hp++;broadcast({type:'hpUpdate',playerId:p.id,hp:p.hp});}
   }
 },500);
-setInterval(()=>{for(const ws of wss.clients){if(!ws.isAlive){ws.terminate();continue;}ws.isAlive=false;ws.ping();}},30000);
+setInterval(()=>{for(const ws of wss.clients){if(Date.now()-ws.lastPong>30000){ws.terminate();continue;}if(ws.readyState===WebSocket.OPEN){ws.probeAt=Date.now();ws.ping(String(ws.probeAt));}}},2000);
 const PORT=process.env.PORT||5000;
 server.listen(PORT,'0.0.0.0',()=>console.log('Shot server listening on port '+PORT));
