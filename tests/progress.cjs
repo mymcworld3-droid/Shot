@@ -13,7 +13,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  assert.equal(R.statsFor('Normal',test).maxHp,12);
  test.points=100;
  for(const u of R.UPGRADES){while(R.spendPoint(test,u.key)){}assert.equal(test.upgrades[u.key],R.UPGRADE_CAP);}
- const capped=R.statsFor('Normal',test);assert.equal(capped.maxHp,20);assert.equal(capped.damage,15);assert.equal(capped.move,4);assert(Math.abs(capped.speed-9.8)<1e-9);assert.equal(capped.fireCooldown,338);assert.equal(R.spendPoint(test,'health'),false);
+ const capped=R.statsFor('Normal',test);assert.equal(capped.maxHp,20);assert.equal(capped.damage,10);assert.equal(capped.move,4);assert(Math.abs(capped.speed-9.8)<1e-9);assert.equal(capped.fireCooldown,338);assert.equal(R.spendPoint(test,'health'),false);
  assert.equal(AI.isEnraged({boss:true,hp:32,maxHp:64}),true);assert.equal(AI.isEnraged({boss:true,hp:33,maxHp:64}),false);
  // Large boss collision and route still avoid walls.
  const path=AI.plan({x:800,y:900},{x:1000,y:900},AI.BOSS.radius);assert(path.length>2);

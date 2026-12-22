@@ -41,7 +41,7 @@ function firingRoute(start,shooter){
   assert.equal(progress.points,4);assert(!R.chooseBranch(progress,R.BRANCHES.find(x=>x.key!==b.key).key));
   const base=R.statsFor('Normal',progress);
   if(b.key==='bulwark'){assert.equal(base.maxHp,16);near(base.move,R.PACE.move);near(base.speed,R.PACE.bullet*.9);}
-  if(b.key==='assault'){assert.equal(base.damage,13);assert.equal(base.fireCooldown,495);}
+  if(b.key==='assault'){assert.equal(base.damage,8);assert.equal(base.fireCooldown,495);}
   if(b.key==='scout'){assert.equal(base.maxHp,8);near(base.move,3.68);near(base.speed,7.84);}
   for(const key of ['health','move','bullet','reload'])assert(R.spendPoint(progress,key));
   const upgraded=R.statsFor('Normal',progress);

@@ -4,7 +4,7 @@ const {randomUUID}=require('crypto');
 
 // Default four slots each use a different decision policy. Stats remain close
 // to the original patrol pacing and every attack has a visible telegraph.
-const CONFIG=Object.freeze({count:4,key:'hunter',name:'追擊巡防機',color:'#ffac55',hp:6,radius:14,speed:1.4,range:390,preferredDistance:175,damage:2,bulletSpeed:4.5,fireInterval:2600,windup:750,respawn:6500,spread:1,spreadDegrees:35,spawnDistance:330});
+const CONFIG=Object.freeze({count:4,key:'hunter',name:'追擊巡防機',color:'#ffac55',hp:5,radius:14,speed:1.4,range:390,preferredDistance:175,damage:2,bulletSpeed:4.5,fireInterval:2600,windup:750,respawn:6500,spread:1,spreadDegrees:35,spawnDistance:330});
 const PROFILES=Object.freeze([
   CONFIG,
   Object.freeze({...CONFIG,key:'skirmisher',name:'游擊巡防機',color:'#65d8bf',hp:5,speed:1.55,range:400,preferredDistance:225,fireInterval:2900,windup:850,spawnDistance:320}),
