@@ -6,6 +6,8 @@
 })(typeof window === 'undefined' ? globalThis : window, function () {
   const MAP_WIDTH = 1200, MAP_HEIGHT = 1200, PLAYER_RADIUS = 20;
   const walls = [{x:150,y:150,w:200,h:50},{x:850,y:150,w:200,h:50},{x:150,y:1000,w:200,h:50},{x:850,y:1000,w:200,h:50},{x:550,y:400,w:100,h:400},{x:250,y:500,w:50,h:200},{x:900,y:500,w:50,h:200}];
+  // Movement and projectile speeds are world units per 60 Hz frame.
+  const PACE = Object.freeze({move:3.2,bullet:7,spreadBullet:4.2,fireCooldown:450});
   const colors = ['#3498db','#e74c3c','#2ecc71','#f1c40f','#9b59b6'];
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
   function direction(dx,dy) {
@@ -46,6 +48,6 @@
   function hiddenName(name){return String(name||'').replace(/def/gi,'').trim()||'玩家';}
   function spaced(name){return name.startsWith('    ')&&name.endsWith('    ');}
   function ex(name){return /^ex/i.test(name);}
-  function abilities(name){return {damage:spaced(name)?18:ex(name)?7:10,radius:spaced(name)?10:5,speed:ex(name)?6:10,spread:ex(name)?4:1,defense:/def/i.test(name)};}
-  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,hiddenName,abilities};
+  function abilities(name){return {damage:spaced(name)?18:ex(name)?7:10,radius:spaced(name)?10:5,speed:ex(name)?PACE.spreadBullet:PACE.bullet,spread:ex(name)?4:1,defense:/def/i.test(name)};}
+  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,PACE,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,hiddenName,abilities};
 });

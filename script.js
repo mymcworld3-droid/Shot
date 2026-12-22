@@ -9,7 +9,7 @@ class Game {
     this.player=null;this.playerNetId=null;this.otherPlayers=new Map();this.bots=new Map();this.poses=new Map();this.projectiles=new Map();
     this.killFeed=[];this.particles=[];this.keys=Object.create(null);this.selectedColor=R.colors[0];
     this.socket=null;this.joining=false;this.retry=1000;this.lastSend=0;this.lastShoot=0;this.seq=0;
-    this.touchAim=false;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
+    this.movePointer=null;this.tapMark=null;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
     this.size={w:0,h:0,dpr:1};this.camera={x:600,y:600,scale:1};this.lastFrame=performance.now();
     this.resize();window.addEventListener('resize',()=>this.resize());
     if(window.visualViewport)window.visualViewport.addEventListener('resize',()=>this.resize());
@@ -52,7 +52,7 @@ class Game {
       case 'joinAck':
         this.joining=false;this.playerNetId=data.id;this.player={...data.player};
         this.otherPlayers.delete(data.id);this.lastSend=0;this.seq=0;this.lastShoot=0;this.killFeed=[];this.particles=[];
-        this.resetInput();this.notice(null);this.menu.classList.add('hidden');this.screen.classList.remove('hidden');
+        this.resetInput();this.notice(null);this.menu.classList.add('hidden');this.screen.classList.remove('hidden');document.body.classList.add('in-battle');
         $('hudName').textContent=this.player.displayName;$('hudColor').style.backgroundColor=this.player.color;
         this.updateHud();break;
       case 'joinRejected': this.joining=false;this.setConnection(true,'已連線');this.start.querySelector('span:nth-child(2)').textContent='開始遊戲';this.notice(data.message);break;
@@ -117,16 +117,30 @@ class Game {
     }
   }
   showMenu(message){
-    this.screen.classList.add('hidden');this.menu.classList.remove('hidden');this.resetInput();
+    this.screen.classList.add('hidden');this.menu.classList.remove('hidden');document.body.classList.remove('in-battle');this.resetInput();
     this.notice(message);this.start.disabled=this.socket?.readyState!==WebSocket.OPEN;
     this.start.querySelector('span:nth-child(2)').textContent=message?'再次挑戰':'開始遊戲';
     this.updateHud();
   }
   resetInput(){
-    this.keys=Object.create(null);this.move={x:0,y:0,active:false};this.touchAim=false;this.mouse.active=false;
-    for(const id of ['joystickKnob','aimKnob'])$(id).style.transform='translate(-50%,-50%)';
+    this.keys=Object.create(null);this.mouse.active=false;this.tapMark=null;
+    this.releaseStick();
   }
   bind(){
+    // Disable double-tap enlargement on the play surface without blocking
+    // normal input editing or intentional pinch zoom in the lobby.
+    document.addEventListener('dblclick',e=>{
+      if(!e.target.closest('input,textarea,[contenteditable="true"]'))e.preventDefault();
+    });
+    let lastTap=null;
+    this.canvas.addEventListener('touchend',e=>{
+      if(!this.player||e.touches.length||e.changedTouches.length!==1){lastTap=null;return;}
+      const t=e.changedTouches[0],now=performance.now();
+      if(lastTap&&now-lastTap.time<350&&Math.hypot(t.clientX-lastTap.x,t.clientY-lastTap.y)<32){
+        if(e.cancelable)e.preventDefault();
+        lastTap=null;
+      }else lastTap={x:t.clientX,y:t.clientY,time:now};
+    },{passive:false});
     $('joinForm').addEventListener('submit',e=>{
       e.preventDefault();if(this.joining||this.player||this.socket?.readyState!==WebSocket.OPEN)return;
       this.joining=true;this.start.disabled=true;this.start.querySelector('span:nth-child(2)').textContent='加入中…';
@@ -157,32 +171,39 @@ class Game {
     });
     this.canvas.addEventListener('pointerdown',e=>{
       if(!this.player||e.button!==0)return;
+      // Touch anywhere on the battlefield to aim and fire, even while the
+      // other finger holds the movement stick. Desktop controls are unchanged.
+      if(e.pointerType==='touch'){
+        e.preventDefault();this.mouse.active=false;
+        this.tapMark={x:e.clientX,y:e.clientY,until:performance.now()+280};
+      }
       this.aimAt(e.clientX,e.clientY);this.shoot();
     });
-    this.bindStick($('joystick'),$('joystickKnob'),false);
-    this.bindStick($('aimJoystick'),$('aimKnob'),true);
+    this.bindStick($('joystick'),$('joystickKnob'));
   }
-  bindStick(el,knob,aim){
-    let id=null,last={x:0,y:0};
+  releaseStick(){
+    const el=$('joystick'),id=this.movePointer;
+    this.movePointer=null;this.move={x:0,y:0,active:false};
+    $('joystickKnob').style.transform='translate(-50%,-50%)';
+    if(id!==null&&el.hasPointerCapture(id))el.releasePointerCapture(id);
+  }
+  bindStick(el,knob){
     const update=e=>{
       const r=el.getBoundingClientRect(),radius=r.width*.33;
       const x=(e.clientX-r.left-r.width/2)/radius,y=(e.clientY-r.top-r.height/2)/radius;
       const len=Math.hypot(x,y),scale=len>1?1/len:1;
-      last={x:x*scale,y:y*scale};
-      knob.style.transform='translate(calc(-50% + '+last.x*radius+'px),calc(-50% + '+last.y*radius+'px))';
-      if(aim){this.touchAim=true;this.mouse.active=false;const d=R.direction(last.x,last.y);if(this.player&&len>.13&&d){this.player.directionX=d.x;this.player.directionY=d.y;}}
-      else this.move={...last,active:true};
+      this.move={x:x*scale,y:y*scale,active:true};
+      knob.style.transform='translate(calc(-50% + '+this.move.x*radius+'px),calc(-50% + '+this.move.y*radius+'px))';
     };
-    el.addEventListener('pointerdown',e=>{if(!this.player||id!==null)return;e.preventDefault();id=e.pointerId;el.setPointerCapture(id);update(e);});
-    el.addEventListener('pointermove',e=>{if(e.pointerId===id&&el.hasPointerCapture(id))update(e);});
-    const finish=(e,fire)=>{
-      if(e.pointerId!==id)return;id=null;knob.style.transform='translate(-50%,-50%)';
-      if(aim){this.touchAim=false;if(fire&&this.player)this.shoot();}
-      else this.move={x:0,y:0,active:false};
-    };
-    el.addEventListener('pointerup',e=>finish(e,true));
-    el.addEventListener('pointercancel',e=>finish(e,false));
-    el.addEventListener('lostpointercapture',e=>finish(e,false));
+    el.addEventListener('pointerdown',e=>{
+      if(!this.player||this.movePointer!==null||e.button!==0)return;
+      e.preventDefault();this.movePointer=e.pointerId;el.setPointerCapture(e.pointerId);update(e);
+    });
+    el.addEventListener('pointermove',e=>{if(e.pointerId===this.movePointer&&el.hasPointerCapture(e.pointerId))update(e);});
+    const finish=e=>{if(e.pointerId===this.movePointer)this.releaseStick();};
+    el.addEventListener('pointerup',finish);
+    el.addEventListener('pointercancel',finish);
+    el.addEventListener('lostpointercapture',finish);
   }
   aimAt(x,y){
     if(!this.player)return;
@@ -191,7 +212,7 @@ class Game {
   }
   shoot(){
     if(!this.player||!this.playerNetId)return;const now=performance.now();
-    if(this.lastShoot&&now-this.lastShoot<105)return;
+    if(this.lastShoot&&now-this.lastShoot<R.PACE.fireCooldown+15)return;
     this.lastShoot=now;
     // Send the predicted position before firing so the server uses the latest validated position.
     this.sendPosition(now,true);
@@ -211,8 +232,8 @@ class Game {
   loop(now){
     const dt=Math.min(3,Math.max(0,(now-this.lastFrame)/(1000/60)));this.lastFrame=now;
     if(this.player){
-      let x=0,y=0,speed=5;
-      if(this.move.active){x=this.move.x;y=this.move.y;speed=8;}
+      let x=0,y=0;const speed=R.PACE.move;
+      if(this.move.active){x=this.move.x;y=this.move.y;}
       else{x=(this.keys.d||this.keys.arrowright?1:0)-(this.keys.a||this.keys.arrowleft?1:0);y=(this.keys.s||this.keys.arrowdown?1:0)-(this.keys.w||this.keys.arrowup?1:0);const d=R.direction(x,y);if(d){x=d.x;y=d.y;}}
       R.movePlayer(this.player,x*speed*dt,y*speed*dt);this.sendPosition(now);
     }
@@ -263,8 +284,16 @@ class Game {
     for(const p of this.particles){ctx.globalAlpha=Math.min(1,p.life/15);ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,3,3);}ctx.globalAlpha=1;
     ctx.restore();
     const vignette=ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.27,w/2,h/2,Math.max(w,h)*.7);vignette.addColorStop(0,'#0000');vignette.addColorStop(1,'#0109129c');ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
-    if(this.player&&this.mouse.active&&!this.touchAim){
+    if(this.player&&this.mouse.active){
       ctx.strokeStyle='#b9f6ffb3';ctx.lineWidth=1.3;const x=this.mouse.x,y=this.mouse.y;ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.moveTo(x-15,y);ctx.lineTo(x-7,y);ctx.moveTo(x+7,y);ctx.lineTo(x+15,y);ctx.moveTo(x,y-15);ctx.lineTo(x,y-7);ctx.moveTo(x,y+7);ctx.lineTo(x,y+15);ctx.stroke();
+    }
+    if(this.player&&this.tapMark){
+      const left=this.tapMark.until-performance.now();
+      if(left>0){
+        const {x,y}=this.tapMark;
+        ctx.save();ctx.globalAlpha=left/280;ctx.strokeStyle='#ffcf8b';ctx.lineWidth=1.6;
+        ctx.beginPath();ctx.arc(x,y,10+(1-left/280)*7,0,Math.PI*2);ctx.stroke();ctx.restore();
+      }else this.tapMark=null;
     }
   }
   drawWall(ctx,w){

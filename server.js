@@ -78,7 +78,7 @@ function hit(victim,proj){
 }
 function shoot(p,dx,dy){
   const now=Date.now(),d=R.direction(dx,dy),isBot=p.kind==='bot';
-  if(!d||now-p.lastShoot<100)return;
+  if(!d||now-p.lastShoot<(isBot?100:R.PACE.fireCooldown))return;
   p.lastShoot=now;p.directionX=d.x;p.directionY=d.y;
   const a=isBot?{damage:AI.CONFIG.damage,radius:4,speed:AI.CONFIG.bulletSpeed,spread:1}:R.abilities(p.name),angle=Math.atan2(d.y,d.x),spread=35*Math.PI/180;
   for(let i=0;i<a.spread;i++){
@@ -124,8 +124,8 @@ wss.on('connection',ws=>{
       if(elapsed<12)return;
       p.lastUpdate=now;
       const dx=data.x-p.x,dy=data.y-p.y,dist=Math.hypot(dx,dy);
-      // Original keyboard speed is 5/frame, joystick max 8/frame. Allow modest latency slack.
-      const allowed=Math.min(120,8*Math.max(1,elapsed/(1000/60))+8),factor=dist>allowed?allowed/dist:1;
+      // Match the shared movement pace, leaving a small allowance for packet timing.
+      const allowed=Math.min(80,R.PACE.move*(elapsed/(1000/60)+1.5)),factor=dist>allowed?allowed/dist:1;
       R.movePlayer(p,dx*factor,dy*factor);
       const d=R.direction(data.directionX,data.directionY);
       if(d){p.directionX=d.x;p.directionY=d.y;}

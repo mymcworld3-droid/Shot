@@ -3,7 +3,7 @@ const R=require('./rules');
 const {randomUUID}=require('crypto');
 
 // Small autonomous training units. All decisions are server-side and bounded.
-const CONFIG=Object.freeze({count:4,hp:6,radius:14,speed:2.15,range:390,preferredDistance:175,damage:2,bulletSpeed:6.5,fireInterval:1700,windup:500,respawn:6500});
+const CONFIG=Object.freeze({count:4,hp:6,radius:14,speed:1.4,range:390,preferredDistance:175,damage:2,bulletSpeed:4.5,fireInterval:2600,windup:750,respawn:6500});
 const CELL=40, COLS=R.MAP_WIDTH/CELL,ROWS=R.MAP_HEIGHT/CELL;
 const nodes=[];
 const at=(c,r)=>r*COLS+c;
@@ -62,7 +62,7 @@ function spawnBot(slot,players,bots,now=Date.now()){
   const distance=p=>Math.min(...[...players.values()].map(e=>Math.hypot(p.x-e.x,p.y-e.y)));
   candidates.sort((a,b)=>Math.abs(distance(a)-330)-Math.abs(distance(b)-330));
   const p=candidates[slot%Math.min(candidates.length,3)];
-  return {...p,id:'bot-'+randomUUID(),slot,name:'巡防機 '+(slot+1),kind:'bot',color:'#ffac55',directionX:1,directionY:0,hp:CONFIG.hp,maxHp:CONFIG.hp,radius:CONFIG.radius,streak:0,lastShoot:now,nextFire:now+1200+slot*230,chargeUntil:0,targetId:null,path:[],nextPlan:0,patrolIndex:slot,spawnAt:now};
+  return {...p,id:'bot-'+randomUUID(),slot,name:'巡防機 '+(slot+1),kind:'bot',color:'#ffac55',directionX:1,directionY:0,hp:CONFIG.hp,maxHp:CONFIG.hp,radius:CONFIG.radius,streak:0,lastShoot:now,nextFire:now+1800+slot*320,chargeUntil:0,targetId:null,path:[],nextPlan:0,patrolIndex:slot,spawnAt:now};
 }
 function updateBot(bot,players,now,fire){
   let target=null,best=Infinity;
