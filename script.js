@@ -9,7 +9,7 @@ class Game {
     this.player=null;this.playerNetId=null;this.otherPlayers=new Map();this.bots=new Map();this.poses=new Map();this.projectiles=new Map();
     this.killFeed=[];this.particles=[];this.keys=Object.create(null);this.selectedColor=R.colors[0];
     this.socket=null;this.joining=false;this.retry=1000;this.lastSend=0;this.lastShoot=0;this.seq=0;
-    this.movePointer=null;this.tapMark=null;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
+    this.movePointer=null;this.stickOrigin=null;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
     this.size={w:0,h:0,dpr:1};this.camera={x:600,y:600,scale:1};this.lastFrame=performance.now();
     this.resize();window.addEventListener('resize',()=>this.resize());
     if(window.visualViewport)window.visualViewport.addEventListener('resize',()=>this.resize());
@@ -123,7 +123,7 @@ class Game {
     this.updateHud();
   }
   resetInput(){
-    this.keys=Object.create(null);this.mouse.active=false;this.tapMark=null;
+    this.keys=Object.create(null);this.mouse.active=false;
     this.releaseStick();
   }
   bind(){
@@ -164,46 +164,60 @@ class Game {
     window.addEventListener('keyup',e=>{this.keys[e.key.toLowerCase()]=false;});
     window.addEventListener('blur',()=>this.resetInput());
     document.addEventListener('visibilitychange',()=>{if(document.hidden)this.resetInput();});
+    // The original mobile control is a floating stick: start anywhere,
+    // drag to move AND aim, and shoot once when that same finger is released.
+    this.canvas.addEventListener('pointerdown',e=>{
+      if(!this.player||e.button!==0)return;
+      if(e.pointerType==='touch'){
+        e.preventDefault();
+        if(this.movePointer!==null)return;
+        this.mouse.active=false;this.movePointer=e.pointerId;
+        this.stickOrigin={x:e.clientX,y:e.clientY};
+        this.move={x:0,y:0,active:true};
+        const el=$('joystick');
+        el.style.left=e.clientX+'px';el.style.top=e.clientY+'px';
+        el.classList.add('active');
+        this.canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+      if(this.movePointer!==null)return;
+      this.aimAt(e.clientX,e.clientY);this.shoot();
+    });
     this.canvas.addEventListener('pointermove',e=>{
-      if(!this.player||e.pointerType==='touch')return;
+      if(!this.player)return;
+      if(e.pointerId===this.movePointer){
+        this.updateStick(e.clientX,e.clientY);return;
+      }
+      if(e.pointerType==='touch'||this.movePointer!==null)return;
       this.mouse={x:e.clientX,y:e.clientY,active:true};
       this.aimAt(e.clientX,e.clientY);
     });
-    this.canvas.addEventListener('pointerdown',e=>{
-      if(!this.player||e.button!==0)return;
-      // Touch anywhere on the battlefield to aim and fire, even while the
-      // other finger holds the movement stick. Desktop controls are unchanged.
-      if(e.pointerType==='touch'){
-        e.preventDefault();this.mouse.active=false;
-        this.tapMark={x:e.clientX,y:e.clientY,until:performance.now()+280};
-      }
-      this.aimAt(e.clientX,e.clientY);this.shoot();
+    this.canvas.addEventListener('pointerup',e=>{
+      if(e.pointerId===this.movePointer){e.preventDefault();this.releaseStick(true);}
     });
-    this.bindStick($('joystick'),$('joystickKnob'));
+    const cancel=e=>{if(e.pointerId===this.movePointer)this.releaseStick();};
+    this.canvas.addEventListener('pointercancel',cancel);
+    this.canvas.addEventListener('lostpointercapture',cancel);
   }
-  releaseStick(){
-    const el=$('joystick'),id=this.movePointer;
-    this.movePointer=null;this.move={x:0,y:0,active:false};
+  updateStick(x,y){
+    if(!this.player||!this.stickOrigin)return;
+    const dx=x-this.stickOrigin.x,dy=y-this.stickOrigin.y,len=Math.hypot(dx,dy);
+    const dir=R.direction(dx,dy),radius=$('joystick').getBoundingClientRect().width*.33;
+    if(!dir||radius<=0){this.move={x:0,y:0,active:true};$('joystickKnob').style.transform='translate(-50%,-50%)';return;}
+    // The original stick reached full speed after twice its visible travel.
+    // Keep that response curve but retain the newly reduced speed cap.
+    const power=Math.min(1,len/(radius*2)),travel=Math.min(radius,len);
+    this.move={x:dir.x*power,y:dir.y*power,active:true};
+    this.player.directionX=dir.x;this.player.directionY=dir.y;
+    $('joystickKnob').style.transform='translate(calc(-50% + '+dir.x*travel+'px),calc(-50% + '+dir.y*travel+'px))';
+  }
+  releaseStick(fire=false){
+    const id=this.movePointer;
+    this.movePointer=null;this.stickOrigin=null;this.move={x:0,y:0,active:false};
+    $('joystick').classList.remove('active');
     $('joystickKnob').style.transform='translate(-50%,-50%)';
-    if(id!==null&&el.hasPointerCapture(id))el.releasePointerCapture(id);
-  }
-  bindStick(el,knob){
-    const update=e=>{
-      const r=el.getBoundingClientRect(),radius=r.width*.33;
-      const x=(e.clientX-r.left-r.width/2)/radius,y=(e.clientY-r.top-r.height/2)/radius;
-      const len=Math.hypot(x,y),scale=len>1?1/len:1;
-      this.move={x:x*scale,y:y*scale,active:true};
-      knob.style.transform='translate(calc(-50% + '+this.move.x*radius+'px),calc(-50% + '+this.move.y*radius+'px))';
-    };
-    el.addEventListener('pointerdown',e=>{
-      if(!this.player||this.movePointer!==null||e.button!==0)return;
-      e.preventDefault();this.movePointer=e.pointerId;el.setPointerCapture(e.pointerId);update(e);
-    });
-    el.addEventListener('pointermove',e=>{if(e.pointerId===this.movePointer&&el.hasPointerCapture(e.pointerId))update(e);});
-    const finish=e=>{if(e.pointerId===this.movePointer)this.releaseStick();};
-    el.addEventListener('pointerup',finish);
-    el.addEventListener('pointercancel',finish);
-    el.addEventListener('lostpointercapture',finish);
+    if(id!==null&&this.canvas.hasPointerCapture(id))this.canvas.releasePointerCapture(id);
+    if(fire&&id!==null&&this.player)this.shoot();
   }
   aimAt(x,y){
     if(!this.player)return;
@@ -286,14 +300,6 @@ class Game {
     const vignette=ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.27,w/2,h/2,Math.max(w,h)*.7);vignette.addColorStop(0,'#0000');vignette.addColorStop(1,'#0109129c');ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
     if(this.player&&this.mouse.active){
       ctx.strokeStyle='#b9f6ffb3';ctx.lineWidth=1.3;const x=this.mouse.x,y=this.mouse.y;ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.moveTo(x-15,y);ctx.lineTo(x-7,y);ctx.moveTo(x+7,y);ctx.lineTo(x+15,y);ctx.moveTo(x,y-15);ctx.lineTo(x,y-7);ctx.moveTo(x,y+7);ctx.lineTo(x,y+15);ctx.stroke();
-    }
-    if(this.player&&this.tapMark){
-      const left=this.tapMark.until-performance.now();
-      if(left>0){
-        const {x,y}=this.tapMark;
-        ctx.save();ctx.globalAlpha=left/280;ctx.strokeStyle='#ffcf8b';ctx.lineWidth=1.6;
-        ctx.beginPath();ctx.arc(x,y,10+(1-left/280)*7,0,Math.PI*2);ctx.stroke();ctx.restore();
-      }else this.tapMark=null;
     }
   }
   drawWall(ctx,w){
