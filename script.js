@@ -52,7 +52,7 @@ class Game {
       case 'joinAck':
         this.joining=false;this.playerNetId=data.id;this.player={...data.player};
         this.otherPlayers.delete(data.id);this.lastSend=0;this.seq=0;this.lastShoot=0;this.killFeed=[];this.particles=[];
-        this.resetInput();this.notice(null);this.menu.classList.add('hidden');this.screen.classList.remove('hidden');
+        this.resetInput();this.notice(null);this.menu.classList.add('hidden');this.screen.classList.remove('hidden');document.body.classList.add('in-battle');
         $('hudName').textContent=this.player.displayName;$('hudColor').style.backgroundColor=this.player.color;
         this.updateHud();break;
       case 'joinRejected': this.joining=false;this.setConnection(true,'已連線');this.start.querySelector('span:nth-child(2)').textContent='開始遊戲';this.notice(data.message);break;
@@ -117,7 +117,7 @@ class Game {
     }
   }
   showMenu(message){
-    this.screen.classList.add('hidden');this.menu.classList.remove('hidden');this.resetInput();
+    this.screen.classList.add('hidden');this.menu.classList.remove('hidden');document.body.classList.remove('in-battle');this.resetInput();
     this.notice(message);this.start.disabled=this.socket?.readyState!==WebSocket.OPEN;
     this.start.querySelector('span:nth-child(2)').textContent=message?'再次挑戰':'開始遊戲';
     this.updateHud();
@@ -127,6 +127,20 @@ class Game {
     for(const id of ['joystickKnob','aimKnob'])$(id).style.transform='translate(-50%,-50%)';
   }
   bind(){
+    // Disable double-tap enlargement on the play surface without blocking
+    // normal input editing or intentional pinch zoom in the lobby.
+    document.addEventListener('dblclick',e=>{
+      if(!e.target.closest('input,textarea,[contenteditable="true"]'))e.preventDefault();
+    });
+    let lastTap=null;
+    this.canvas.addEventListener('touchend',e=>{
+      if(!this.player||e.touches.length||e.changedTouches.length!==1){lastTap=null;return;}
+      const t=e.changedTouches[0],now=performance.now();
+      if(lastTap&&now-lastTap.time<350&&Math.hypot(t.clientX-lastTap.x,t.clientY-lastTap.y)<32){
+        if(e.cancelable)e.preventDefault();
+        lastTap=null;
+      }else lastTap={x:t.clientX,y:t.clientY,time:now};
+    },{passive:false});
     $('joinForm').addEventListener('submit',e=>{
       e.preventDefault();if(this.joining||this.player||this.socket?.readyState!==WebSocket.OPEN)return;
       this.joining=true;this.start.disabled=true;this.start.querySelector('span:nth-child(2)').textContent='加入中…';
@@ -191,7 +205,7 @@ class Game {
   }
   shoot(){
     if(!this.player||!this.playerNetId)return;const now=performance.now();
-    if(this.lastShoot&&now-this.lastShoot<105)return;
+    if(this.lastShoot&&now-this.lastShoot<R.PACE.fireCooldown+15)return;
     this.lastShoot=now;
     // Send the predicted position before firing so the server uses the latest validated position.
     this.sendPosition(now,true);
@@ -211,8 +225,8 @@ class Game {
   loop(now){
     const dt=Math.min(3,Math.max(0,(now-this.lastFrame)/(1000/60)));this.lastFrame=now;
     if(this.player){
-      let x=0,y=0,speed=5;
-      if(this.move.active){x=this.move.x;y=this.move.y;speed=8;}
+      let x=0,y=0;const speed=R.PACE.move;
+      if(this.move.active){x=this.move.x;y=this.move.y;}
       else{x=(this.keys.d||this.keys.arrowright?1:0)-(this.keys.a||this.keys.arrowleft?1:0);y=(this.keys.s||this.keys.arrowdown?1:0)-(this.keys.w||this.keys.arrowup?1:0);const d=R.direction(x,y);if(d){x=d.x;y=d.y;}}
       R.movePlayer(this.player,x*speed*dt,y*speed*dt);this.sendPosition(now);
     }

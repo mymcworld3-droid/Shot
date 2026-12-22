@@ -33,7 +33,7 @@ async function until(pred,timeout=12000){
   await until(()=>bots[0]&&Math.hypot(bots[0].x-first.x,bots[0].y-first.y)>15);
   await until(()=>bots[0]?.charging);
   const shot=await until(()=>messages.find(m=>m.type==='projectileCreated'&&m.projectile.source==='bot'));
-  assert.equal(shot.projectile.damage,AI.CONFIG.damage);
+  assert.equal(shot.projectile.damage,AI.CONFIG.damage);assert.equal(shot.projectile.speed,AI.CONFIG.bulletSpeed);
   // Independently forged NPC destruction must be ignored.
   ws.send(JSON.stringify({type:'botDestroyed',botId:first.id,killerId:player.id}));
   await delay(90);assert(bots.some(b=>b.id===first.id));

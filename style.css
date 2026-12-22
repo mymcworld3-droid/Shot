@@ -1,5 +1,5 @@
 :root{color-scheme:dark;--bg:#09111b;--panel:#131e2b;--text:#edf6ff;--muted:#a4b5c6;--line:#304356;--cyan:#67e7f1;--orange:#ffb461;font-family:"Segoe UI","PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif}
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--text)}body{min-height:100dvh}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--text)}body{min-height:100dvh}html,body{touch-action:manipulation}body.in-battle{touch-action:none;user-select:none;-webkit-user-select:none}
 button,input{font:inherit}button{cursor:pointer;color:inherit;border:1px solid var(--line);background:#172738;transition:background .16s,border-color .16s,transform .16s;touch-action:manipulation}button:disabled{cursor:not-allowed;filter:saturate(.4);opacity:.65}button:focus-visible,input:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}button:not(:disabled):active{transform:translateY(1px)}
 #gameCanvas{position:fixed;inset:0;width:100%;height:100%;height:100dvh;z-index:0;display:block;touch-action:none}
 .screen{position:fixed;inset:0;z-index:1;min-width:0;height:100%;height:100dvh}.hidden,[hidden]{display:none!important}

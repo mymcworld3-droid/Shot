@@ -40,16 +40,27 @@ function route(start,target){
   };
   const a=await make('Alpha'),b=await make('defBeta');
   const go=async(client,target)=>{
-   let seq=0;for(const p of route(client.player,target)){
-    const id=++seq;client.send({type:'playerUpdate',x:p.x,y:p.y,directionX:1,directionY:0,seq:id});
-    const ack=await until(()=>client.messages.find(m=>m.type==='positionAck'&&m.seq===id));
-    assert(Math.hypot(p.x-ack.x,p.y-ack.y)<1,'route position not accepted');await delay(32);
+   let seq=0;let prev=client.player;await delay(40);
+   for(const p of route(client.player,target)){
+    const steps=Math.ceil(Math.hypot(p.x-prev.x,p.y-prev.y)/5);
+    for(let i=1;i<=steps;i++){
+     const x=prev.x+(p.x-prev.x)*i/steps,y=prev.y+(p.y-prev.y)*i/steps,id=++seq;
+     client.send({type:'playerUpdate',x,y,directionX:1,directionY:0,seq:id});
+     const ack=await until(()=>client.messages.find(m=>m.type==='positionAck'&&m.seq===id));
+     assert(Math.hypot(x-ack.x,y-ack.y)<1,'route position not accepted');await delay(25);
+    }
+    prev=p;
    }
   };
   await Promise.all([go(a,{x:400,y:320}),go(b,{x:500,y:320})]);
   a.send({type:'shoot',directionX:1,directionY:0});
+  a.send({type:'shoot',directionX:1,directionY:0});
+  const firstShot=await until(()=>a.messages.find(m=>m.type==='projectileCreated'&&m.projectile.playerId===a.player.id));
+  assert.equal(firstShot.projectile.speed,R.PACE.bullet);
+  await delay(80);
+  assert.equal(a.messages.filter(m=>m.type==='projectileCreated'&&m.projectile.playerId===a.player.id).length,1,'server shot cooldown');
   await until(()=>b.messages.find(m=>m.type==='hpUpdate'&&m.playerId===b.player.id&&m.hp===5));
-  await delay(130);a.send({type:'shoot',directionX:1,directionY:0});
+  await delay(R.PACE.fireCooldown+30);a.send({type:'shoot',directionX:1,directionY:0});
   const hit=await until(()=>a.messages.find(m=>m.type==='playerHit'&&m.playerId===b.player.id));
   assert.equal(hit.killerId,a.player.id);assert.equal(hit.streak,1);assert.equal(hit.victimName,'Beta');
   // Defeated socket can join again without opening a new connection.
@@ -58,7 +69,7 @@ function route(start,target){
   b.send({type:'shoot',directionX:0,directionY:1});
   await until(()=>b.messages.filter(m=>m.type==='projectileCreated'&&m.projectile.playerId===rejoin.id).length===4);
   const pellets=b.messages.filter(m=>m.type==='projectileCreated'&&m.projectile.playerId===rejoin.id);
-  assert(pellets.every(m=>m.projectile.damage===7&&m.projectile.speed===6));
-  console.log('PASS server authority: defense hit, death, streak, respawn, ex fan shots');
+  assert(pellets.every(m=>m.projectile.damage===7&&m.projectile.speed===R.PACE.spreadBullet));
+  console.log('PASS server authority: defense hit, death, streak, respawn, ex fan shots, slower shot cooldown');
  }finally{for(const ws of clients)ws.close();server.kill();}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -34,6 +34,19 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   await mobile.setViewportSize({width:390,height:844});await mobile.locator('#mainMenu').evaluate(el=>el.scrollTop=0);
   await desktop.screenshot({path:join(tmpdir(),'shot-menu-desktop.png')});
   await mobile.screenshot({path:join(tmpdir(),'shot-menu-mobile.png')});
+  // Real emulated touch input, with visual viewport checked after double taps.
+  const touchSession=await mobile.context().newCDPSession(mobile);
+  async function doubleTap(x,y){
+    for(let i=0;i<2;i++){
+      await touchSession.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});
+      await touchSession.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await delay(85);
+    }
+    await delay(400);
+    assert.equal(await mobile.evaluate(()=>visualViewport.scale),1,'double tap must not zoom');
+  }
+  assert.equal(await mobile.evaluate(()=>getComputedStyle(document.documentElement).touchAction),'manipulation');
+  const hero=await mobile.locator('.hero').boundingBox();await doubleTap(hero.x+hero.width/2,Math.min(hero.y+hero.height/2,320));
   await desktop.fill('#playerIdInput','defAlpha');await mobile.fill('#playerIdInput','defBeta');
   await mobile.locator('[data-color="#e74c3c"]').click();
   await Promise.all([desktop.click('#startBtn'),mobile.click('#startBtn')]);
@@ -88,6 +101,10 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   await mobile.screenshot({path:join(tmpdir(),'shot-battle-landscape.png')});
   await mobile.click('#leaveBtn');await mobile.waitForSelector('#mainMenu:not(.hidden)');await desktop.waitForFunction(()=>game.otherPlayers.size===0);
   await mobile.click('#startBtn');await mobile.waitForSelector('#gameScreen:not(.hidden)');await desktop.waitForFunction(()=>game.otherPlayers.size===1);
-  assert.deepEqual(errors,[]);console.log('PASS layout 5 sizes, desktop movement/fire, simultaneous touch aim/move, multiplayer sync, leave/rejoin, spoof rejection, shared rules');
+  await mobile.setViewportSize({width:390,height:844});
+  assert.equal(await mobile.evaluate(()=>getComputedStyle(document.body).touchAction),'none');
+  assert.equal(await mobile.evaluate(()=>document.getElementById('gameCanvas').dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}))),false);
+  await doubleTap(195,410);
+  assert.deepEqual(errors,[]);console.log('PASS layout 5 sizes, desktop movement/fire, simultaneous touch aim/move, multiplayer sync, leave/rejoin, spoof rejection, shared rules, double-tap zoom prevention');
  }finally{for(const s of sockets)s.close();if(browser)await browser.close();server.kill();}
 })().catch(e=>{console.error(e);process.exitCode=1});
