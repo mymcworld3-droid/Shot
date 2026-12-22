@@ -48,6 +48,22 @@ function firingRoute(start,shooter){
   assert.equal(upgraded.maxHp,base.maxHp+2);near(upgraded.move,base.move*1.05);near(upgraded.speed,base.speed*1.08);
   assert.equal(upgraded.fireCooldown,Math.round(R.PACE.fireCooldown*.95*b.cooldown));
  }
+ // Verify cumulative XP, odd integer rounding, point rollback and restoration.
+ const odd=R.newProgress();R.awardXP(odd,721);assert.equal(R.totalXP(odd),721);
+ assert(R.chooseBranch(odd,'bulwark'));
+ for(const key of ['bullet','health','move','reload'])assert(R.spendPoint(odd,key));
+ const loss=R.loseXPOnDeath(odd);
+ assert.deepEqual([loss.xpLost,loss.remainingXP,odd.level,odd.xp,odd.points],[360,361,3,111,0]);
+ assert.deepEqual(loss.revokedUpgrades,['reload','move']);assert(loss.branchDormant);
+ assert.equal(odd.branch,'bulwark');assert.equal(R.activeBranchKey(odd),null);
+ near(R.statsFor('Normal',odd).speed,R.PACE.bullet*1.08);
+ R.awardXP(odd,339);assert.equal(R.totalXP(odd),700);assert.equal(R.activeBranchKey(odd),'bulwark');assert.equal(odd.points,2);
+ near(R.statsFor('Normal',odd).speed,R.PACE.bullet*1.08*.9);
+ assert(!R.chooseBranch(odd,'scout'));
+ const free=R.newProgress();R.awardXP(free,720);R.spendPoint(free,'health');
+ assert.deepEqual(R.loseXPOnDeath(free).revokedUpgrades,[]);assert.equal(free.points,1);
+ const empty=R.newProgress();assert.equal(R.loseXPOnDeath(empty).xpLost,0);R.awardXP(empty,1);assert.equal(R.loseXPOnDeath(empty).xpLost,0);assert.equal(R.totalXP(empty),1);
+ for(let i=0;i<12;i++){const before=R.totalXP(odd),d=R.loseXPOnDeath(odd);assert.equal(R.totalXP(odd)+d.xpLost,before);assert.equal(Object.values(odd.upgrades).reduce((a,b)=>a+b,0)+odd.points,odd.level-1);}
  const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0',SHOT_BOSS_ENABLED:'0'},stdio:'inherit'});
  let browser,target;
  try{
@@ -66,9 +82,9 @@ function firingRoute(start,shooter){
   target.on('message',d=>messages.push(JSON.parse(d)));
   await new Promise((resolve,reject)=>{target.once('open',resolve);target.once('error',reject);});
   const send=d=>target.send(JSON.stringify(d));
-  async function joinTarget(){
+  async function joinTarget(name='Target'){
     const start=messages.length;
-    send({type:'playerJoin',displayName:'Target'});
+    send({type:'playerJoin',displayName:name});
     return (await until(()=>messages.slice(start).find(m=>m.type==='joinAck'))).player;
   }
   // Nine actual kills (720 XP), with legal movement to clear firing lanes.
@@ -127,7 +143,38 @@ function firingRoute(start,shooter){
   await page.locator('#leaveBtn').click();await page.waitForSelector('#mainMenu:not(.hidden)');
   await page.locator('#startBtn').click();await page.waitForFunction(()=>game.player&&game.progress?.branch==='bulwark');
   near(await page.evaluate(()=>game.shotProfile.speed),R.PACE.bullet*.9*1.08);near(await page.evaluate(()=>game.shotProfile.move),R.PACE.move);
-  assert(await page.locator('#branchChosen').isVisible());assert.deepEqual(errors,[]);
-  console.log('PASS real PvP XP to Lv.5, three branches & tradeoffs, no early/repeat choice, non-modal mobile/landscape UI, authoritative shot, points and rejoin');
+  assert(await page.locator('#branchChosen').isVisible());
+  // Spend the remaining three points, then let a real opponent defeat us.
+  for(const [key,points] of [['health',2],['move',1],['reload',0]]){
+    await page.locator('[data-stat="'+key+'"]').tap();await page.waitForFunction(n=>game.progress.points===n,points);
+  }
+  const defeated=await page.evaluate(()=>({id:game.player.id,x:game.player.x,y:game.player.y}));
+  const attacker=await joinTarget('    killer    ');
+  let seq=0,point=attacker;
+  for(const next of firingRoute(attacker,defeated)){
+    const id=++seq,start=messages.length;send({type:'playerUpdate',x:next.x,y:next.y,directionX:1,directionY:0,seq:id});
+    const ack=await until(()=>messages.slice(start).find(m=>m.type==='positionAck'&&m.seq===id));
+    assert(Math.hypot(ack.x-next.x,ack.y-next.y)<1);point=next;await delay(125);
+  }
+  // While waiting on the first hit, leave the victim stationary.
+  const aim=R.direction(defeated.x-point.x,defeated.y-point.y);
+  const start=messages.length;
+  send({type:'shoot',directionX:aim.x,directionY:aim.y});
+  await delay(R.PACE.fireCooldown+40);
+  send({type:'shoot',directionX:aim.x,directionY:aim.y});
+  await until(()=>messages.slice(start).find(m=>m.type==='hpUpdate'&&m.playerId===defeated.id&&m.hp===9));
+  const reward=await until(()=>messages.slice(start).find(m=>m.type==='progressUpdate'&&m.transferredXP===360));
+  assert.deepEqual([reward.xpGained,reward.baseXP,reward.transferredXP,reward.progress.totalXP,reward.progress.level,reward.progress.xp],[440,80,360,440,3,190]);
+  await page.waitForSelector('#mainMenu:not(.hidden)');
+  const notice=await page.locator('#menuNotice').textContent();
+  for(const word of ['失去 360 XP','剩餘 360 XP','收回 2','專精暫停'])assert(notice.includes(word),notice);
+  assert.deepEqual(await page.evaluate(()=>[game.progress.totalXP,game.progress.level,game.progress.xp,game.progress.points,game.progress.chosenBranch,game.progress.branch,game.progress.upgrades]),[360,3,110,0,'bulwark',null,{health:1,attack:0,move:0,bullet:1,reload:0}]);
+  await page.locator('#startBtn').click();await page.waitForFunction(()=>game.player&&game.progress.totalXP===360);
+  assert(!(await page.locator('#branchPanel').isVisible()));
+  assert.equal(await page.evaluate(()=>game.player.maxHp),12);
+  near(await page.evaluate(()=>game.shotProfile.speed),R.PACE.bullet*1.08);
+  assert.equal(await page.locator('#totalXpLabel').textContent(),'總 360');
+  assert.deepEqual(errors,[]);
+  console.log('PASS real PvP XP to Lv.5, three branches & tradeoffs, no early/repeat choice, non-modal mobile/landscape UI, authoritative shot, points, rejoin, cumulative death XP transfer and rank rollback');
  }finally{if(target)target.close();if(browser)await browser.close();server.kill();}
 })().catch(e=>{console.error(e);process.exitCode=1});

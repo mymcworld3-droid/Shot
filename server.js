@@ -32,16 +32,24 @@ const server = http.createServer((req,res)=>{
   });
 });
 const wss=new WebSocket.Server({server,maxPayload:8192});
-const players=new Map(),bots=new Map(),projectiles=new Map(),botRespawn=new Map();
+const players=new Map(),bots=new Map(),projectiles=new Map(),botRespawn=new Map(),botBounty=new Map();
 const FRAME=1000/60,MAX_REWIND=180;
 const send=(ws,data)=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(data));};
 function broadcast(data,exclude=null){for(const ws of wss.clients){if(ws!==exclude&&ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<512*1024)send(ws,data);}}
-function publicPlayer(p){return {id:p.id,displayName:R.hiddenName(p.name),x:p.x,y:p.y,directionX:p.directionX,directionY:p.directionY,hp:p.hp,maxHp:p.stats.maxHp,level:p.progress.level,branch:p.progress.branch,color:p.color,streak:p.streak,botsDefeated:p.botsDefeated||0,bossesDefeated:p.bossesDefeated||0};}
-function progression(p){return {level:p.progress.level,xp:p.progress.xp,xpNeeded:R.xpNeeded(p.progress.level),points:p.progress.points,branch:p.progress.branch,upgrades:{...p.progress.upgrades},stats:{...p.stats}};}
-function reward(p,target){
+function publicPlayer(p){return {id:p.id,displayName:R.hiddenName(p.name),x:p.x,y:p.y,directionX:p.directionX,directionY:p.directionY,hp:p.hp,maxHp:p.stats.maxHp,level:p.progress.level,branch:R.activeBranchKey(p.progress),color:p.color,streak:p.streak,botsDefeated:p.botsDefeated||0,bossesDefeated:p.bossesDefeated||0};}
+function progression(p){return {level:p.progress.level,xp:p.progress.xp,xpNeeded:R.xpNeeded(p.progress.level),points:p.progress.points,totalXP:R.totalXP(p.progress),branch:R.activeBranchKey(p.progress),chosenBranch:p.progress.branch,upgrades:{...p.progress.upgrades},stats:{...p.stats}};}
+function reward(p,target,transferredXP=0){
   if(p.kind==='bot')return;
-  const amount=R.XP_REWARDS[target],levels=R.awardXP(p.progress,amount);
-  send(p.ws,{type:'progressUpdate',progress:progression(p),xpGained:amount,levelsGained:levels});
+  const baseXP=R.XP_REWARDS[target],amount=baseXP+transferredXP,oldMax=p.stats.maxHp;
+  const levels=R.awardXP(p.progress,amount);
+  // A suspended specialization becomes active again on reaching Lv.5.
+  if(levels){
+    p.stats=R.statsFor(p.name,p.progress);
+    p.hp=Math.min(p.stats.maxHp,p.hp+Math.max(0,p.stats.maxHp-oldMax));
+    p.moveCredit=Math.min(p.moveCredit,p.stats.move*8);
+    broadcast({type:'playerUpdate',player:publicPlayer(p)},p.ws);
+  }
+  send(p.ws,{type:'progressUpdate',progress:progression(p),xpGained:amount,baseXP,transferredXP,levelsGained:levels,hp:p.hp});
 }
 function upgrade(p,data){
   const requestId=data.requestId;
@@ -102,16 +110,27 @@ function hit(victim,proj){
       for(const [id,p] of projectiles)if(p.playerId===victim.id)destroyProjectile(id);
       if(victim.boss)shooter.bossesDefeated=(shooter.bossesDefeated||0)+1;
       else shooter.botsDefeated=(shooter.botsDefeated||0)+1;
-      reward(shooter,victim.boss?'boss':'bot');
-      broadcast({type:'botDestroyed',boss:!!victim.boss,botId:victim.id,x:victim.x,y:victim.y,displayName:victim.name,killerId:shooter.id,killerName:R.hiddenName(shooter.name),botsDefeated:shooter.botsDefeated,bossesDefeated:shooter.bossesDefeated});
+      const transferredXP=botBounty.get(victim.slot)||0;botBounty.delete(victim.slot);
+      reward(shooter,victim.boss?'boss':'bot',transferredXP);
+      broadcast({type:'botDestroyed',boss:!!victim.boss,botId:victim.id,x:victim.x,y:victim.y,displayName:victim.name,killerId:shooter.id,killerName:R.hiddenName(shooter.name),botsDefeated:shooter.botsDefeated,bossesDefeated:shooter.bossesDefeated,transferredXP});
       broadcast(botSnapshot());
     }
     return;
   }
   broadcast({type:'hpUpdate',playerId:victim.id,hp:victim.hp});
   if(!victim.hp){
-    if(shooter.kind!=='bot'){shooter.streak++;reward(shooter,'player');}
-    broadcast({type:'playerHit',playerId:victim.id,killerId:shooter.id,killerType:shooter.kind==='bot'?'bot':'player',victimName:R.hiddenName(victim.name),killerName:R.hiddenName(shooter.name),streak:shooter.streak});
+    // Calculate the loss once, in the authoritative death transaction, before
+    // handing the XP to the killer. The victim keeps the adjusted session.
+    const death=R.loseXPOnDeath(victim.progress);
+    victim.stats=R.statsFor(victim.name,victim.progress);
+    send(victim.ws,{type:'deathProgress',playerId:victim.id,progress:progression(victim),...death});
+    if(shooter.kind!=='bot'){shooter.streak++;reward(shooter,'player',death.xpLost);}
+    else{
+      shooter.bountyXP=(botBounty.get(shooter.slot)||0)+death.xpLost;
+      botBounty.set(shooter.slot,shooter.bountyXP);
+    }
+    const deathEvent={type:'playerHit',playerId:victim.id,killerId:shooter.id,killerType:shooter.kind==='bot'?'bot':'player',victimName:R.hiddenName(victim.name),killerName:R.hiddenName(shooter.name),streak:shooter.streak,xpLost:death.xpLost,victimLevel:victim.progress.level};
+    send(victim.ws,deathEvent);broadcast(deathEvent,victim.ws);
     leave(victim.ws,false);
   }
 }
@@ -137,11 +156,11 @@ function updateBots(now){
   for(let slot=0;slot<BOT_COUNT;slot++){
     if(activeSlots.has(slot)||now<(botRespawn.get(slot)||0))continue;
     const b=AI.spawnBot(slot,players,bots,now);
-    if(b){bots.set(b.id,b);botRespawn.delete(slot);}else botRespawn.set(slot,now+1000);
+    if(b){b.bountyXP=botBounty.get(slot)||0;bots.set(b.id,b);botRespawn.delete(slot);}else botRespawn.set(slot,now+1000);
   }
   if(BOSS_ENABLED&&!activeSlots.has('boss')&&now>=(botRespawn.get('boss')||0)){
     const boss=AI.spawnBot('boss',players,bots,now,true);
-    if(boss){bots.set(boss.id,boss);botRespawn.delete('boss');}
+    if(boss){boss.bountyXP=botBounty.get('boss')||0;bots.set(boss.id,boss);botRespawn.delete('boss');}
     else botRespawn.set('boss',now+1000);
   }
   for(const bot of bots.values())AI.updateBot(bot,players,now,shoot);

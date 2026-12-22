@@ -73,8 +73,11 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
     assert(result.own.body[2]>result.own.body[0],'own round is cyan');
     assert(result.enemy.body[0]>result.enemy.body[2],'enemy round is red-orange');
     assert.deepEqual(result.pending,result.own,'own predicted round looks like confirmed round');
-    assert.deepEqual(result.bot,result.enemy,'bot round is hostile');
-    assert.deepEqual(result.boss,result.enemy,'boss round is hostile');
+    assert(result.bot.body[2]>result.bot.body[0]&&result.bot.body[0]>result.bot.body[1],'bot round is violet');
+    assert.notDeepEqual(result.bot.body,result.enemy.body,'NPC and player projectiles differ');
+    assert.notDeepEqual(result.bot.body,result.own.body,'NPC and own projectiles differ');
+    assert.deepEqual(result.boss,result.bot,'boss uses NPC warning color');
+    assert(result.bot.outline[3]>result.own.outline[3],'NPC also has hostile diamond outline');
     assert(result.enemy.outline[3]>result.own.outline[3],'enemy diamond extends beyond round body');
   }
   const rogue=new WebSocket(BASE.replace('http','ws'));sockets.push(rogue);await new Promise(r=>rogue.once('open',r));

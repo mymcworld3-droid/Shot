@@ -31,8 +31,11 @@
   ]);
   const branchFor=key=>BRANCHES.find(b=>b.key===key)||null;
   const XP_REWARDS=Object.freeze({bot:50,player:80,boss:250});
-  function newProgress(){return {level:1,xp:0,points:0,branch:null,upgrades:Object.fromEntries(UPGRADES.map(u=>[u.key,0]))};}
+  function newProgress(){return {level:1,xp:0,points:0,branch:null,upgradeOrder:[],upgrades:Object.fromEntries(UPGRADES.map(u=>[u.key,0]))};}
   const xpNeeded=level=>100+50*(level-1);
+  const xpAtLevel=level=>25*(level-1)*(level+2);
+  const totalXP=progress=>xpAtLevel(progress.level)+progress.xp;
+  const activeBranchKey=progress=>progress?.level>=BRANCH_LEVEL?progress.branch:null;
   function awardXP(progress,amount){
     progress.xp+=amount;let gained=0;
     while(progress.xp>=xpNeeded(progress.level)){
@@ -42,7 +45,24 @@
   }
   function spendPoint(progress,key){
     if(!UPGRADES.some(u=>u.key===key)||progress.points<1||progress.upgrades[key]>=UPGRADE_CAP)return false;
-    progress.upgrades[key]++;progress.points--;return true;
+    progress.upgrades[key]++;progress.points--;progress.upgradeOrder.push(key);return true;
+  }
+  function loseXPOnDeath(progress){
+    const beforeXP=totalXP(progress),oldLevel=progress.level,xpLost=Math.floor(beforeXP/2),remaining=beforeXP-xpLost;
+    const wasActive=activeBranchKey(progress);
+    while(progress.level>1&&xpAtLevel(progress.level)>remaining)progress.level--;
+    progress.xp=remaining-xpAtLevel(progress.level);
+    // One point per surviving level; take unspent points first, then revoke
+    // the most recently purchased ranks until the remaining budget balances.
+    const budget=progress.level-1,revokedUpgrades=[];
+    let spent=UPGRADES.reduce((n,u)=>n+progress.upgrades[u.key],0);
+    while(spent>budget){
+      const key=progress.upgradeOrder.pop()||UPGRADES.findLast(u=>progress.upgrades[u.key]>0)?.key;
+      if(!key||!progress.upgrades[key])continue;
+      progress.upgrades[key]--;spent--;revokedUpgrades.push(key);
+    }
+    progress.points=budget-spent;
+    return {beforeXP,xpLost,remainingXP:remaining,oldLevel,levelsLost:oldLevel-progress.level,revokedUpgrades,branchDormant:!!wasActive&&!activeBranchKey(progress)};
   }
   function chooseBranch(progress,key){
     if(progress.level<BRANCH_LEVEL||progress.branch||!branchFor(key))return false;
@@ -51,7 +71,7 @@
   function statsFor(name,progress){
     const a=abilities(name),u=progress?.upgrades||{};
     const rank=k=>clamp(Number(u[k])||0,0,UPGRADE_CAP);
-    const b=branchFor(progress?.branch);
+    const b=branchFor(activeBranchKey(progress));
     return {...a,maxHp:10+2*rank('health')+(b?.hp||0),damage:a.damage+rank('attack')+(b?.damage||0),move:PACE.move*(1+.05*rank('move'))*(b?.move||1),speed:a.speed*(1+.08*rank('bullet'))*(b?.speed||1),fireCooldown:Math.round(PACE.fireCooldown*(1-.05*rank('reload'))*(b?.cooldown||1))};
   }
   const colors = ['#3498db','#e74c3c','#2ecc71','#f1c40f','#9b59b6'];
@@ -109,5 +129,5 @@
   function spaced(name){return name.startsWith('    ')&&name.endsWith('    ');}
   function ex(name){return /^ex/i.test(name);}
   function abilities(name){return {damage:spaced(name)?18:ex(name)?7:10,radius:spaced(name)?10:5,speed:ex(name)?PACE.spreadBullet:PACE.bullet,spread:ex(name)?4:1,defense:/def/i.test(name)};}
-  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,PACE,UPGRADES,UPGRADE_CAP,BRANCH_LEVEL,BRANCHES,branchFor,chooseBranch,XP_REWARDS,newProgress,xpNeeded,awardXP,spendPoint,statsFor,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,shotDirections,historicalPoint,hiddenName,abilities};
+  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,PACE,UPGRADES,UPGRADE_CAP,BRANCH_LEVEL,BRANCHES,branchFor,chooseBranch,activeBranchKey,XP_REWARDS,newProgress,xpNeeded,xpAtLevel,totalXP,awardXP,loseXPOnDeath,spendPoint,statsFor,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,shotDirections,historicalPoint,hiddenName,abilities};
 });
