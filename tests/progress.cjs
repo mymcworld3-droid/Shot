@@ -16,8 +16,8 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  const capped=R.statsFor('Normal',test);assert.equal(capped.maxHp,20);assert.equal(capped.damage,15);assert.equal(capped.move,4);assert(Math.abs(capped.speed-9.8)<1e-9);assert.equal(capped.fireCooldown,338);assert.equal(R.spendPoint(test,'health'),false);
  assert.equal(AI.isEnraged({boss:true,hp:32,maxHp:64}),true);assert.equal(AI.isEnraged({boss:true,hp:33,maxHp:64}),false);
  // Large boss collision and route still avoid walls.
- const path=AI.plan({x:500,y:600},{x:700,y:600},AI.BOSS.radius);assert(path.length>2);
- let prev={x:500,y:600};for(const p of path){assert(AI.clear(prev,p,true,AI.BOSS.radius));prev=p;}
+ const path=AI.plan({x:800,y:900},{x:1000,y:900},AI.BOSS.radius);assert(path.length>2);
+ let prev={x:800,y:900};for(const p of path){assert(AI.clear(prev,p,true,AI.BOSS.radius));prev=p;}
  const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0',SHOT_BOSS_ENABLED:'1'},stdio:'inherit'});
  let browser;
  try{

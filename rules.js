@@ -4,8 +4,15 @@
   if (typeof module === 'object' && module.exports) module.exports = rules;
   else root.ShotRules = rules;
 })(typeof window === 'undefined' ? globalThis : window, function () {
-  const MAP_WIDTH = 1200, MAP_HEIGHT = 1200, PLAYER_RADIUS = 20;
-  const walls = [{x:150,y:150,w:200,h:50},{x:850,y:150,w:200,h:50},{x:150,y:1000,w:200,h:50},{x:850,y:1000,w:200,h:50},{x:550,y:400,w:100,h:400},{x:250,y:500,w:50,h:200},{x:900,y:500,w:50,h:200}];
+  const MAP_WIDTH = 1800, MAP_HEIGHT = 1800, PLAYER_RADIUS = 20;
+  // Keep the original arena at the center and add an outer ring of cover.
+  const CORE_OFFSET=300;
+  const walls = [
+    ...[{x:150,y:150,w:200,h:50},{x:850,y:150,w:200,h:50},{x:150,y:1000,w:200,h:50},{x:850,y:1000,w:200,h:50},{x:550,y:400,w:100,h:400},{x:250,y:500,w:50,h:200},{x:900,y:500,w:50,h:200}].map(w=>({...w,x:w.x+CORE_OFFSET,y:w.y+CORE_OFFSET})),
+    {x:220,y:220,w:210,h:60},{x:790,y:250,w:220,h:60},{x:1400,y:170,w:60,h:220},
+    {x:200,y:660,w:60,h:240},{x:1540,y:630,w:60,h:220},
+    {x:180,y:1210,w:220,h:60},{x:790,y:1510,w:220,h:60},{x:1410,y:1360,w:220,h:60}
+  ];
   // Movement and projectile speeds are world units per 60 Hz frame.
   const PACE = Object.freeze({move:3.2,bullet:7,spreadBullet:4.2,fireCooldown:450});
   const UPGRADE_CAP=5;
