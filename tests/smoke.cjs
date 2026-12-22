@@ -63,12 +63,19 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
     const result=await page.evaluate(({own,enemy})=>{
       const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
       const ctx=canvas.getContext('2d');
+      // Record the final stroked path while still rendering to the real canvas.
+      let pathKind,outlineShape;
+      const begin=ctx.beginPath.bind(ctx),arc=ctx.arc.bind(ctx),move=ctx.moveTo.bind(ctx),stroke=ctx.stroke.bind(ctx);
+      ctx.beginPath=()=>{pathKind=null;begin();};
+      ctx.arc=(...args)=>{pathKind='circle';arc(...args);};
+      ctx.moveTo=(...args)=>{pathKind='polygon';move(...args);};
+      ctx.stroke=(...args)=>{outlineShape=pathKind;stroke(...args);};
       function draw(playerId,color,pending=false,source='player'){
         ctx.clearRect(0,0,64,64);
         const p={playerId,pending,source,x:32,y:32,directionX:1,directionY:0,speed:7,radius:8,color};
         game.drawProjectile(ctx,p);
         const pixel=(x,y)=>Array.from(ctx.getImageData(x,y,1,1).data);
-        return {core:pixel(32,32),body:pixel(38,32),outline:pixel(32,42),look:game.projectileLook(p)};
+        return {core:pixel(32,32),body:pixel(38,32),outline:pixel(32,42),outlineShape,look:game.projectileLook(p)};
       }
       const enemyColors=ShotRules.colors.map(color=>({color,...draw(enemy,color)}));
       const bots=['#ffac55','#65d8bf','#e8d47b','#b99bff','#ed6cff'].map((color,i)=>({color,...draw('bot-render-'+i,color,false,'bot')}));
@@ -81,12 +88,19 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
     for(const shot of [...result.enemyColors,...result.bots]){
       assert.deepEqual(shot.core,[255,51,72,255],'hostile core is red');
       assert.deepEqual(shot.body,[...rgb(shot.color),255],'outer body matches turret color');
-      assert.equal(shot.look.edge,shot.color,'diamond matches turret color');
+      assert.equal(shot.look.edge,shot.color,'outline matches turret color');
       assert.equal(shot.look.trail,shot.color,'trail matches turret color');
-      assert(shot.outline[3]>result.own.outline[3],'hostile diamond extends beyond round body');
+    }
+    assert.equal(result.own.outlineShape,'circle','own projectile is round');
+    assert.equal(result.pending.outlineShape,'circle','predicted shot is round');
+    for(const shot of result.enemyColors)assert.equal(shot.outlineShape,'circle','rival player projectile is round');
+    for(const shot of result.bots){
+      assert.equal(shot.outlineShape,'polygon','only NPCs and Boss keep diamond outline');
+      assert(shot.outline[3]>result.own.outline[3],'NPC diamond extends beyond round body');
     }
     assert.deepEqual(result.fallback.core,[255,51,72,255],'missing color still has a red core');
     assert.equal(result.fallback.look.body,'#ff6249');
+    assert.equal(result.fallback.outlineShape,'circle');
   }
   const rogue=new WebSocket(BASE.replace('http','ws'));sockets.push(rogue);await new Promise(r=>rogue.once('open',r));
   rogue.send(JSON.stringify({type:'playerHit',playerId:aid,killerId:bid}));
