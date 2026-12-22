@@ -31,6 +31,25 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
    await page.evaluate(()=>{window.events=[];game.socket.addEventListener('message',e=>events.push(JSON.parse(e.data)));});
    assert.equal(await page.evaluate(()=>game.shotProfile.damage),18);
    await page.waitForFunction(()=>document.getElementById('bossPanel').hidden===false);
+   // The upgrade HUD is visible at all times and must not cover the boss,
+   // radar, leave button, or movement hint across common viewport sizes.
+   for(const size of [{width:390,height:844},{width:320,height:568},{width:844,height:390},{width:667,height:375},{width:568,height:320},{width:1440,height:900}]){
+     await page.setViewportSize(size);
+     const layout=await page.evaluate(()=>{
+       const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
+       const panel=document.querySelector('#upgradePanel'),p=rect(panel);
+       const other=[...document.querySelectorAll('#bossPanel,.minimap-panel,#leaveBtn,.battle-hint')].filter(el=>el.getBoundingClientRect().width>0).map(rect);
+       const rows=[...panel.querySelectorAll('.upgrade-row')].map(row=>({meter:rect(row.querySelector('.upgrade-meter')),label:rect(row.querySelector('.upgrade-label')),end:rect(row.querySelector('.upgrade-meter-end')),button:rect(row.querySelector('button'))}));
+       return {p,other,rows,w:innerWidth,h:innerHeight};
+     });
+     const {p:box,w,h,other,rows}=layout;
+     assert(box.x>=0&&box.y>=0&&box.right<=w&&box.bottom<=h&&w-box.right<40&&h-box.bottom<40,'compact lower-right bounds '+JSON.stringify(size));
+     assert(other.every(r=>box.right<=r.x||box.x>=r.right||box.bottom<=r.y||box.y>=r.bottom),'HUD overlap '+JSON.stringify({size,box,other}));
+     for(const row of rows){assert(row.label.right<=row.end.x+1&&row.end.right<=row.meter.right,'upgrade text fits '+JSON.stringify(size));assert(row.button.width>=24&&row.button.height>=24,'upgrade target too small');}
+     assert.equal(await page.locator('.upgrade-segment.filled').count(),0);
+     assert(await page.locator('[data-stat="health"]').isDisabled());
+   }
+   await page.setViewportSize({width:390,height:844});
    await page.screenshot({path:join(tmpdir(),'shot-boss-mobile.png')});
    // Fire actual player shots on receiving a clear aim, and observe the server's
    // boss half-life transition. Do not inject XP or health values.
@@ -54,23 +73,31 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
    const earned=await page.evaluate(()=>events.find(m=>m.type==='progressUpdate'));
    assert.equal(earned.xpGained,R.XP_REWARDS.boss);assert.equal(earned.levelsGained,2);
    assert.equal(await page.locator('#pointBadge').textContent(),'2 點');
-   await page.locator('#upgradeBtn').click();
-   await page.waitForFunction(()=>!document.getElementById('upgradeOverlay').hidden);
+   assert(await page.locator('#upgradePanel').isVisible());
+   assert.equal(await page.locator('.upgrade-segment').count(),25);
    assert.equal(await page.locator('[data-stat]').count(),5);
    await page.screenshot({path:join(tmpdir(),'shot-upgrades-mobile.png')});
-   await page.locator('[data-stat="health"]').click();
+   const shotsBefore=await page.evaluate(()=>game.shotSeq);
+   await page.locator('[data-stat="health"]').tap();
    await page.waitForFunction(()=>game.progress?.points===1&&game.player.maxHp===12);
+   assert.equal(await page.locator('[data-upgrade="health"] .upgrade-segment.filled').count(),1);
+   assert.equal(await page.locator('[data-upgrade="health"] .upgrade-rank').textContent(),'1/5');
+   assert.equal(await page.locator('[data-upgrade="health"] [role="progressbar"]').getAttribute('aria-valuenow'),'1');
+   assert.deepEqual(await page.evaluate(()=>[game.shotSeq,game.move.active]),[shotsBefore,false],'upgrade touch neither shoots nor activates joystick');
    await page.setViewportSize({width:844,height:390});
    await page.screenshot({path:join(tmpdir(),'shot-upgrades-landscape.png')});
-   await page.locator('[data-stat="move"]').click();
+   await page.keyboard.down('d');
+   await page.keyboard.press('3');
    await page.waitForFunction(()=>game.progress?.points===0&&game.shotProfile.move>3.2);
+   assert(await page.evaluate(()=>game.keys.d),'shortcut does not reset movement');
+   await page.keyboard.up('d');
+   assert.equal(await page.locator('[data-upgrade="move"] .upgrade-segment.filled').count(),1);
    assert(Math.abs((await page.evaluate(()=>game.shotProfile.move))-3.36)<1e-9);
    assert(await page.locator('[data-stat="attack"]').isDisabled());
    // Directly attempt to forge XP or buy without points; server must reject.
    await page.evaluate(()=>{game.send({type:'progressUpdate',xp:9999,points:100});game.send({type:'upgrade',stat:'attack',requestId:99,points:100});});
    await page.waitForFunction(()=>events.some(m=>m.type==='upgradeResult'&&m.requestId===99&&!m.accepted));
    assert.equal(await page.evaluate(()=>game.progress.points),0);
-   await page.locator('#closeUpgrade').click();
    await page.locator('#leaveBtn').click();await page.waitForSelector('#mainMenu:not(.hidden)');
    await page.locator('#startBtn').click();await page.waitForFunction(()=>game.player&&game.progress?.level===3);
    assert.equal(await page.evaluate(()=>game.player.maxHp),12);

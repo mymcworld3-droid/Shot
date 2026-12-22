@@ -57,7 +57,7 @@ class Game {
         this.joining=false;this.playerNetId=data.id;this.player={...data.player};
         this.otherPlayers.delete(data.id);this.lastSend=0;this.seq=0;this.lastShoot=0;this.killFeed=[];this.particles=[];
         this.resetInput();this.notice(null);this.menu.classList.add('hidden');this.screen.classList.remove('hidden');document.body.classList.add('in-battle');
-        $('hudName').textContent=this.player.displayName;$('hudColor').style.backgroundColor=this.player.color;
+        this.setUpgradeStatus('');$('hudName').textContent=this.player.displayName;$('hudColor').style.backgroundColor=this.player.color;
         this.updateHud();break;
       case 'progressUpdate':{
         this.applyProgress(data.progress);
@@ -68,8 +68,7 @@ class Game {
         if(!this.player)return;
         if(this.upgradePending===data.requestId)this.upgradePending=null;
         this.applyProgress(data.progress);this.player.hp=data.hp;
-        $('upgradeStatus').textContent=data.accepted?'改裝完成，已立即生效。':'目前無法提升此屬性。';
-        $('upgradeStatus').classList.toggle('success',data.accepted);
+        this.setUpgradeStatus(data.accepted?'':'目前無法提升此屬性。');
         this.updateHud();break;
       }
       case 'joinRejected': this.joining=false;this.setConnection(true,'已連線');this.start.querySelector('span:nth-child(2)').textContent='開始遊戲';this.notice(data.message);break;
@@ -138,7 +137,7 @@ class Game {
     }
   }
   showMenu(message){
-    this.closeUpgrade(false);$('levelToast').hidden=true;this.upgradePending=null;
+    this.setUpgradeStatus('');$('levelToast').hidden=true;this.upgradePending=null;
     this.screen.classList.add('hidden');this.menu.classList.remove('hidden');document.body.classList.remove('in-battle');this.resetInput();
     this.sentPositions.clear();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};
     for(const [id,p] of this.projectiles)if(p.pending)this.projectiles.delete(id);
@@ -155,48 +154,54 @@ class Game {
     this.progress=progress;this.shotProfile=progress.stats;
     this.player.level=progress.level;this.player.maxHp=progress.stats.maxHp;
   }
-  openUpgrade(){
-    if(!this.player)return;
-    this.resetInput();$('upgradeOverlay').hidden=false;this.screen.classList.add('mod-open');document.body.classList.add('mod-open');
-    $('upgradeBtn').setAttribute('aria-expanded','true');$('upgradeStatus').textContent='戰鬥持續進行，留意周遭。';$('upgradeStatus').classList.remove('success');
-    this.updateUpgradeUI();$('closeUpgrade').focus();
+  setUpgradeStatus(message){
+    const status=$('upgradeStatus');
+    status.textContent=message;status.hidden=!message;
   }
-  closeUpgrade(focus=true){
-    const wasOpen=!$('upgradeOverlay').hidden;
-    $('upgradeOverlay').hidden=true;this.screen.classList.remove('mod-open');document.body.classList.remove('mod-open');
-    $('upgradeBtn').setAttribute('aria-expanded','false');
-    if(wasOpen&&focus&&this.player)$('upgradeBtn').focus();
+  requestUpgrade(key){
+    if(!this.player||this.upgradePending!==null||!this.progress?.points||this.progress.upgrades[key]>=R.UPGRADE_CAP)return;
+    const requestId=++this.upgradeSeq,playerId=this.playerNetId;
+    if(this.send({type:'upgrade',stat:key,requestId})){
+      this.setUpgradeStatus('');this.upgradePending=requestId;this.upgradePendingStat=key;this.updateUpgradeUI();
+      setTimeout(()=>{if(this.playerNetId===playerId&&this.upgradePending===requestId){this.upgradePending=null;this.updateUpgradeUI();this.setUpgradeStatus('連線延遲，請再試一次。');}},2500);
+    }
   }
   updateUpgradeUI(){
     const p=this.progress;if(!p)return;
-    $('upgradePoints').textContent='可用 '+p.points+' 點';
+    $('pointBadge').textContent=p.points+' 點';
+    $('upgradePanel').classList.toggle('has-points',p.points>0);
     const values={health:p.stats.maxHp+' HP',attack:p.stats.damage+' 傷害',move:p.stats.move.toFixed(2),bullet:p.stats.speed.toFixed(2),reload:p.stats.fireCooldown+' ms'};
     for(const [key,row] of this.upgradeRows){
-      const rank=p.upgrades[key]||0;
-      row.value.textContent=values[key]+' · '+rank+'/'+R.UPGRADE_CAP;
-      row.button.disabled=!p.points||rank>=R.UPGRADE_CAP||this.upgradePending!==null;
-      row.button.textContent=rank>=R.UPGRADE_CAP?'已滿級':this.upgradePending!==null?'處理中':'＋ 1 點';
+      const rank=p.upgrades[key]||0,maxed=rank>=R.UPGRADE_CAP;
+      row.rank.textContent=rank+'/'+R.UPGRADE_CAP;
+      row.meter.setAttribute('aria-valuenow',String(rank));
+      row.meter.setAttribute('aria-valuetext',rank+'/'+R.UPGRADE_CAP+'，'+values[key]);
+      row.meter.title=row.description+' · 目前 '+values[key];
+      for(let i=0;i<row.segments.length;i++)row.segments[i].classList.toggle('filled',i<rank);
+      row.button.disabled=!p.points||maxed||this.upgradePending!==null;
+      row.button.dataset.maxed=String(maxed);
+      row.button.textContent=maxed?'✓':this.upgradePending!==null&&this.upgradePendingStat===key?'…':'+';
+      row.button.title=maxed?'已達最高等級':row.description+'（目前 '+values[key]+'）';
     }
   }
   bind(){
-    for(const u of R.UPGRADES){
-      const row=document.createElement('div');row.className='upgrade-row';
-      const detail=document.createElement('div'),name=document.createElement('strong'),desc=document.createElement('p'),value=document.createElement('span'),button=document.createElement('button');
-      name.textContent=u.name;desc.className='upgrade-description';desc.textContent=u.description;value.className='upgrade-value';
-      button.type='button';button.dataset.stat=u.key;button.setAttribute('aria-label','提升'+u.name);
-      detail.append(name,desc,value);row.append(detail,button);$('upgradeList').append(row);this.upgradeRows.set(u.key,{button,value});
-      button.addEventListener('click',()=>{
-        if(!this.player||this.upgradePending!==null||!this.progress?.points)return;
-        const requestId=++this.upgradeSeq;
-        if(this.send({type:'upgrade',stat:u.key,requestId})){
-          this.upgradePending=requestId;this.updateUpgradeUI();
-          setTimeout(()=>{if(this.upgradePending===requestId){this.upgradePending=null;this.updateUpgradeUI();$('upgradeStatus').textContent='連線延遲，請再試一次。';}},2500);
-        }
+    // Compact colored, five-segment meters stay in the lower-right HUD.
+    for(const [index,u] of R.UPGRADES.entries()){
+      const row=document.createElement('div'),meter=document.createElement('div'),segmentTrack=document.createElement('span'),name=document.createElement('strong'),end=document.createElement('span'),rank=document.createElement('span'),shortcut=document.createElement('kbd'),button=document.createElement('button');
+      row.className='upgrade-row';row.dataset.upgrade=u.key;
+      meter.className='upgrade-meter';meter.setAttribute('role','progressbar');meter.setAttribute('aria-label',u.name);meter.setAttribute('aria-valuemin','0');meter.setAttribute('aria-valuemax',String(R.UPGRADE_CAP));meter.setAttribute('aria-valuenow','0');
+      segmentTrack.className='upgrade-segments';segmentTrack.setAttribute('aria-hidden','true');
+      const segments=Array.from({length:R.UPGRADE_CAP},()=>{const segment=document.createElement('span');segment.className='upgrade-segment';segmentTrack.append(segment);return segment;});
+      name.textContent=u.name;name.className='upgrade-label';end.className='upgrade-meter-end';rank.className='upgrade-rank';rank.textContent='0/'+R.UPGRADE_CAP;
+      shortcut.className='upgrade-key';shortcut.textContent=String(index+1);shortcut.setAttribute('aria-hidden','true');
+      end.append(rank,shortcut);meter.append(segmentTrack,name,end);
+      button.type='button';button.dataset.stat=u.key;button.textContent='+';button.disabled=true;button.setAttribute('aria-label','提升'+u.name);button.setAttribute('aria-keyshortcuts',String(index+1));
+      row.append(meter,button);$('upgradeList').append(row);this.upgradeRows.set(u.key,{button,rank,meter,segments,description:u.description});
+      button.addEventListener('click',e=>{
+        this.requestUpgrade(u.key);
+        if(e.detail>0&&document.activeElement===button)button.blur();
       });
     }
-    $('upgradeBtn').addEventListener('click',()=>this.openUpgrade());
-    $('closeUpgrade').addEventListener('click',()=>this.closeUpgrade());
-    $('upgradeOverlay').addEventListener('click',e=>{if(e.target===$('upgradeOverlay'))this.closeUpgrade();});
     // Disable double-tap enlargement on the play surface without blocking
     // normal input editing or intentional pinch zoom in the lobby.
     document.addEventListener('dblclick',e=>{
@@ -228,7 +233,8 @@ class Game {
     window.addEventListener('keydown',e=>{
       if(!this.player)return;
       const key=e.key.toLowerCase();
-      if(!$('upgradeOverlay').hidden){if(key==='escape')this.closeUpgrade();return;}
+      if(e.target instanceof HTMLElement&&e.target.closest('#upgradePanel button')&&(key===' '||key==='enter'))return;
+      if(/^[1-5]$/.test(key)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();if(!e.repeat)this.requestUpgrade(R.UPGRADES[Number(key)-1].key);return;}
       if(['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright',' '].includes(key)){e.preventDefault();this.keys[key]=true;if(key===' '&&!e.repeat)this.shoot();}
       if(key==='escape')$('leaveBtn').click();
     });
@@ -238,7 +244,7 @@ class Game {
     // The original mobile control is a floating stick: start anywhere,
     // drag to move AND aim, and shoot once when that same finger is released.
     this.canvas.addEventListener('pointerdown',e=>{
-      if(!this.player||!$('upgradeOverlay').hidden||e.button!==0)return;
+      if(!this.player||e.button!==0)return;
       if(e.pointerType==='touch'){
         e.preventDefault();
         if(this.movePointer!==null)return;
@@ -391,7 +397,7 @@ class Game {
       $('healthNumber').textContent=hp+' / '+max;$('healthFill').style.width=(hp/max*100)+'%';$('healthFill').parentElement.setAttribute('aria-valuenow',String(hp));$('healthFill').parentElement.setAttribute('aria-valuemax',String(max));
       $('streakCount').textContent=this.player.streak||0;$('botKillCount').textContent=this.player.botsDefeated||0;
       const p=this.progress;
-      if(p){$('levelLabel').textContent='Lv. '+p.level;$('xpLabel').textContent=p.xp+' / '+p.xpNeeded+' XP';$('xpFill').style.width=(p.xp/p.xpNeeded*100)+'%';$('xpFill').parentElement.setAttribute('aria-valuenow',String(p.xp));$('xpFill').parentElement.setAttribute('aria-valuemax',String(p.xpNeeded));$('pointBadge').textContent=p.points+' 點';$('upgradeBtn').classList.toggle('has-points',p.points>0);this.updateUpgradeUI();}
+      if(p){$('levelLabel').textContent='Lv. '+p.level;$('xpLabel').textContent=p.xp+' / '+p.xpNeeded+' XP';$('xpFill').style.width=(p.xp/p.xpNeeded*100)+'%';$('xpFill').parentElement.setAttribute('aria-valuenow',String(p.xp));$('xpFill').parentElement.setAttribute('aria-valuemax',String(p.xpNeeded));this.updateUpgradeUI();}
     }
     const boss=[...this.bots.values()].find(b=>b.boss);
     $('bossPanel').hidden=!boss;
