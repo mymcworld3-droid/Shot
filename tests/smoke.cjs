@@ -57,6 +57,26 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   // Isolate forged hits from all legitimate combat.
   const aid=await desktop.evaluate(()=>game.playerNetId);
   const bid=await mobile.evaluate(()=>game.playerNetId);
+  // Render both clients' viewpoints using identical hull colors. Ownership,
+  // not color or pending/confirmed network state, determines the visual.
+  for(const [page,own,enemy] of [[desktop,aid,bid],[mobile,bid,aid]]){
+    const result=await page.evaluate(({own,enemy})=>{
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
+      const ctx=canvas.getContext('2d');
+      function draw(playerId,pending=false,source='player'){
+        ctx.clearRect(0,0,64,64);
+        game.drawProjectile(ctx,{playerId,pending,source,x:32,y:32,directionX:1,directionY:0,speed:7,radius:8,color:'#e74c3c'});
+        return {body:Array.from(ctx.getImageData(37,32,1,1).data),outline:Array.from(ctx.getImageData(32,42,1,1).data)};
+      }
+      return {own:draw(own),pending:draw(own,true),enemy:draw(enemy),bot:draw('bot-render-test',false,'bot'),boss:draw('boss-render-test',false,'bot')};
+    },{own,enemy});
+    assert(result.own.body[2]>result.own.body[0],'own round is cyan');
+    assert(result.enemy.body[0]>result.enemy.body[2],'enemy round is red-orange');
+    assert.deepEqual(result.pending,result.own,'own predicted round looks like confirmed round');
+    assert.deepEqual(result.bot,result.enemy,'bot round is hostile');
+    assert.deepEqual(result.boss,result.enemy,'boss round is hostile');
+    assert(result.enemy.outline[3]>result.own.outline[3],'enemy diamond extends beyond round body');
+  }
   const rogue=new WebSocket(BASE.replace('http','ws'));sockets.push(rogue);await new Promise(r=>rogue.once('open',r));
   rogue.send(JSON.stringify({type:'playerHit',playerId:aid,killerId:bid}));
   rogue.send(JSON.stringify({type:'playerDamaged',victimId:aid,shooterId:bid}));
@@ -138,6 +158,6 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   assert.equal(await mobile.evaluate(()=>getComputedStyle(document.body).touchAction),'none');
   assert.equal(await mobile.evaluate(()=>document.getElementById('gameCanvas').dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}))),false);
   await doubleTap(195,410);
-  assert.deepEqual(errors,[]);console.log('PASS layout 5 sizes, desktop movement/fire, legacy floating joystick, drag-to-aim, release-to-fire, secondary touch and cancellation, multiplayer sync, leave/rejoin, spoof rejection, shared rules, double-tap zoom prevention');
+  assert.deepEqual(errors,[]);console.log('PASS layout 5 sizes, desktop movement/fire, legacy floating joystick, drag-to-aim, release-to-fire, secondary touch and cancellation, multiplayer sync, leave/rejoin, spoof rejection, shared rules, player-relative projectile color and outline, double-tap zoom prevention');
  }finally{for(const s of sockets)s.close();if(browser)await browser.close();server.kill();}
 })().catch(e=>{console.error(e);process.exitCode=1});

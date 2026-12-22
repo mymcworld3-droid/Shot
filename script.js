@@ -1,6 +1,9 @@
 'use strict';
 const R=window.ShotRules;
 const $=id=>document.getElementById(id);
+// Viewer-relative colors never depend on the selected hull color.
+const OWN_SHOT={body:'#43d7ff',core:'#edfdff',edge:'#c5f8ff',trail:'#58cfff'};
+const ENEMY_SHOT={body:'#ff6249',core:'#fff0cf',edge:'#ffc473',trail:'#ff754e'};
 class Game {
   constructor(){
     this.canvas=$('gameCanvas');this.ctx=this.canvas.getContext('2d');
@@ -128,7 +131,7 @@ class Game {
       }
       case 'projectileDestroyed':{
         const p=this.projectiles.get(data.projectileId);
-        if(p)this.burst(p.x,p.y,p.color||'#ffb461',7);this.projectiles.delete(data.projectileId);break;
+        if(p)this.burst(p.x,p.y,this.isOwnProjectile(p)?OWN_SHOT.body:ENEMY_SHOT.body,7);this.projectiles.delete(data.projectileId);break;
       }
       case 'hpUpdate':{
         const p=data.playerId===this.playerNetId?this.player:this.otherPlayers.get(data.playerId);
@@ -363,7 +366,7 @@ class Game {
     });
     this.sendPosition(now,true);
     this.send({type:'shoot',shotId,directionX:p.directionX,directionY:p.directionY});
-    this.burst(p.x+p.directionX*27,p.y+p.directionY*27,p.color,5);
+    this.burst(p.x+p.directionX*27,p.y+p.directionY*27,OWN_SHOT.body,5);
   }
   syncProjectile(server){
     if(!server||!server.id)return;
@@ -485,7 +488,9 @@ class Game {
     for(const b of this.bots.values())this.drawPlayer(ctx,b,false);
     for(const p of this.otherPlayers.values())this.drawPlayer(ctx,p,false);
     if(this.player)this.drawPlayer(ctx,this.player,true);
-    for(const p of this.projectiles.values())this.drawProjectile(ctx,p);
+    // Draw hostile rounds last so an overlapping own shot cannot hide a threat.
+    for(const p of this.projectiles.values())if(this.isOwnProjectile(p))this.drawProjectile(ctx,p);
+    for(const p of this.projectiles.values())if(!this.isOwnProjectile(p))this.drawProjectile(ctx,p);
     for(const p of this.particles){ctx.globalAlpha=Math.min(1,p.life/15);ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,3,3);}ctx.globalAlpha=1;
     ctx.restore();
     const vignette=ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.27,w/2,h/2,Math.max(w,h)*.7);vignette.addColorStop(0,'#0000');vignette.addColorStop(1,'#0109129c');ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
@@ -585,8 +590,27 @@ class Game {
     ctx.textAlign='center';ctx.font=(isBot?'600 10px':'600 12px')+' sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#07131c';const title=isBot?p.displayName:'Lv.'+(p.level||1)+' '+p.displayName+(branch?' · '+branch.short:'');ctx.strokeText(title,p.x,y-5);ctx.fillStyle=boss?'#f3b4ff':isBot?'#ffc582':'#f2f8ff';ctx.fillText(title,p.x,y-5);
     ctx.fillStyle='#091721';ctx.fillRect(p.x-barW/2,y,barW,4);ctx.fillStyle=boss?'#e77dff':isBot?'#ffac55':p.hp>(p.maxHp||10)*.4?'#6befac':'#ff896f';ctx.fillRect(p.x-barW/2,y,barW*Math.max(0,p.hp)/(p.maxHp||10),4);
   }
+  isOwnProjectile(p){return !!this.playerNetId&&p.playerId===this.playerNetId;}
   drawProjectile(ctx,p){
-    ctx.save();ctx.translate(p.offsetX||0,p.offsetY||0);const color=p.color||'#ffae6b',length=14+p.speed*1.8;ctx.lineCap='round';ctx.strokeStyle=color;ctx.globalAlpha=.45;ctx.lineWidth=p.radius*1.3;ctx.beginPath();ctx.moveTo(p.x-p.directionX*length,p.y-p.directionY*length);ctx.lineTo(p.x,p.y);ctx.stroke();ctx.globalAlpha=1;ctx.fillStyle=color;ctx.shadowColor=color;ctx.shadowBlur=12;ctx.beginPath();ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='#f9ffff';ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,p.radius*.42),0,Math.PI*2);ctx.fill();ctx.restore();
+    const own=this.isOwnProjectile(p),look=own?OWN_SHOT:ENEMY_SHOT,r=p.radius;
+    const length=14+p.speed*1.8;
+    ctx.save();ctx.translate(p.x+(p.offsetX||0),p.y+(p.offsetY||0));ctx.rotate(Math.atan2(p.directionY,p.directionX));
+    // A cyan soft trail for friendly fire; a distinctive warm pointed trail for danger.
+    ctx.lineCap='round';ctx.strokeStyle=look.trail;ctx.globalAlpha=own?.48:.65;ctx.lineWidth=r*(own?1.25:1.5);
+    ctx.beginPath();ctx.moveTo(-length,0);ctx.lineTo(0,0);ctx.stroke();
+    ctx.globalAlpha=1;
+    // The solid round core corresponds to the projectile's actual collision radius.
+    ctx.fillStyle=look.body;ctx.shadowColor=look.body;ctx.shadowBlur=own?7:9;
+    ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
+    ctx.fillStyle=look.core;ctx.beginPath();ctx.arc(0,0,Math.max(1.6,r*.42),0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle=look.edge;ctx.lineWidth=own?1.2:1.6;
+    ctx.beginPath();
+    if(own){ctx.arc(0,0,r+.4,0,Math.PI*2);}
+    else{
+      // A thin diamond warning outline distinguishes hostility even without color.
+      const d=r+3;ctx.moveTo(d,0);ctx.lineTo(0,d);ctx.lineTo(-d,0);ctx.lineTo(0,-d);ctx.closePath();
+    }
+    ctx.stroke();ctx.restore();
   }
 }
 window.game=new Game();
