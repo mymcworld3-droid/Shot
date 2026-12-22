@@ -8,7 +8,8 @@
     "test:ui": "node tests/smoke.cjs",
     "test:bots": "node tests/bots.cjs",
     "test:latency": "node tests/latency.cjs",
-    "test": "npm run test:server && npm run test:ui && npm run test:bots && npm run test:latency"
+    "test:progress": "node tests/progress.cjs",
+    "test": "npm run test:server && npm run test:ui && npm run test:bots && npm run test:latency && npm run test:progress"
   },
   "dependencies": {
     "express": "^4.18.2",

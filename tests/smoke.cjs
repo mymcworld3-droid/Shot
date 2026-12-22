@@ -8,7 +8,7 @@ const R=require('../rules');
 const PORT=Number(process.env.TEST_PORT||5178),BASE='http://127.0.0.1:'+PORT;
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
- const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0'},stdio:'inherit'});
+ const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0',SHOT_BOSS_ENABLED:'0'},stdio:'inherit'});
  let browser;const sockets=[];
  try{
   for(let i=0;i<60;i++){try{if((await fetch(BASE+'/healthz')).ok)break;}catch{}await delay(100);}
@@ -99,6 +99,9 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   const dragged={x:origin.x+direction[0]*78,y:origin.y+direction[1]*78,id:1};
   await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[origin]});
   assert(await mobile.evaluate(()=>game.move.active&&game.move.x===0&&game.move.y===0),'press only opens floating stick');
+  const shortDrag={x:origin.x+direction[0]*6,y:origin.y+direction[1]*6,id:1};
+  await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[shortDrag]});
+  await mobile.waitForFunction(()=>Math.hypot(game.move.x,game.move.y)>.99);
   await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[dragged]});
   await delay(140);
   const state=await mobile.evaluate(()=>({x:game.player.x,y:game.player.y,dx:game.player.directionX,dy:game.player.directionY,power:Math.hypot(game.move.x,game.move.y)}));

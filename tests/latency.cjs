@@ -14,7 +14,7 @@ async function until(fn,ms=10000){
 (async()=>{
  assert.deepEqual(R.historicalPoint([{at:100,x:10,y:20},{at:200,x:30,y:40}],150),{x:20,y:30});
  assert.equal(R.historicalPoint([{at:100,x:10,y:20}],99),null);
- const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0'},stdio:'inherit'});
+ const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0',SHOT_BOSS_ENABLED:'0'},stdio:'inherit'});
  const sockets=new Set(),timers=new Set();
  function later(fn){const timer=setTimeout(()=>{timers.delete(timer);fn();},LAG);timers.add(timer);}
  // A real TCP relay delays both directions, including WebSocket ping/pong.
