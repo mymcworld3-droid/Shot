@@ -18,7 +18,7 @@
   ]);
   const BRANCH_LEVEL=5;
   const BRANCHES=Object.freeze([
-    Object.freeze({key:'bulwark',name:'重裝堡壘',short:'重裝',accent:'#76c9ed',bonus:'生命上限 +6',tradeoff:'移速 −10%',hp:6,move:.90,damage:0,speed:1,cooldown:1}),
+    Object.freeze({key:'bulwark',name:'重裝堡壘',short:'重裝',accent:'#76c9ed',bonus:'生命上限 +6',tradeoff:'彈速 −10%',hp:6,move:1,damage:0,speed:.90,cooldown:1}),
     Object.freeze({key:'assault',name:'重砲突擊',short:'重砲',accent:'#ffa477',bonus:'每發傷害 +3',tradeoff:'射擊間隔 +10%',hp:0,move:1,damage:3,speed:1,cooldown:1.10}),
     Object.freeze({key:'scout',name:'疾風獵手',short:'疾風',accent:'#74e7b9',bonus:'移速 +15%・彈速 +12%',tradeoff:'生命上限 −2',hp:-2,move:1.15,damage:0,speed:1.12,cooldown:1})
   ]);

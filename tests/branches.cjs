@@ -40,7 +40,7 @@ function firingRoute(start,shooter){
   assert(!R.chooseBranch(progress,'constructor'));assert(R.chooseBranch(progress,b.key));
   assert.equal(progress.points,4);assert(!R.chooseBranch(progress,R.BRANCHES.find(x=>x.key!==b.key).key));
   const base=R.statsFor('Normal',progress);
-  if(b.key==='bulwark'){assert.equal(base.maxHp,16);near(base.move,2.88);}
+  if(b.key==='bulwark'){assert.equal(base.maxHp,16);near(base.move,R.PACE.move);near(base.speed,R.PACE.bullet*.9);}
   if(b.key==='assault'){assert.equal(base.damage,13);assert.equal(base.fireCooldown,495);}
   if(b.key==='scout'){assert.equal(base.maxHp,8);near(base.move,3.68);near(base.speed,7.84);}
   for(const key of ['health','move','bullet','reload'])assert(R.spendPoint(progress,key));
@@ -106,23 +106,27 @@ function firingRoute(start,shooter){
   await page.screenshot({path:join(tmpdir(),'shot-branch-mobile.png')});
   await page.setViewportSize({width:844,height:390});
   await page.screenshot({path:join(tmpdir(),'shot-branch-landscape.png')});
-  await page.locator('[data-branch="assault"]').tap();
-  await page.waitForFunction(()=>game.progress.branch==='assault');
-  assert.deepEqual(await page.evaluate(()=>[game.progress.points,game.shotProfile.damage,game.shotProfile.fireCooldown,game.shotSeq]),[4,21,495,shots]);
-  assert(await page.locator('#branchChosen').isVisible());assert(!(await page.locator('#branchOptions').isVisible()));assert.equal(await page.locator('#branchName').textContent(),'重砲突擊');
-  await until(()=>messages.find(m=>m.type==='playerUpdate'&&m.player.id===shooter.id&&m.player.branch==='assault'));
+  assert((await page.locator('[data-branch="bulwark"]').textContent()).includes('彈速 −10%'));
+  await page.locator('[data-branch="bulwark"]').tap();
+  await page.waitForFunction(()=>game.progress.branch==='bulwark');
+  assert.deepEqual(await page.evaluate(()=>[game.progress.points,game.shotProfile.damage,game.shotProfile.fireCooldown,game.shotSeq]),[4,18,450,shots]);
+  assert.equal(await page.evaluate(()=>game.player.maxHp),16);
+  near(await page.evaluate(()=>game.shotProfile.move),R.PACE.move);
+  near(await page.evaluate(()=>game.shotProfile.speed),R.PACE.bullet*.9);
+  assert(await page.locator('#branchChosen').isVisible());assert(!(await page.locator('#branchOptions').isVisible()));assert.equal(await page.locator('#branchName').textContent(),'重裝堡壘');
+  await until(()=>messages.find(m=>m.type==='playerUpdate'&&m.player.id===shooter.id&&m.player.branch==='bulwark'));
   // Server rejects a second branch even with a fresh request ID.
   await page.evaluate(()=>game.send({type:'chooseBranch',branch:'scout',requestId:++game.branchSeq}));
   await page.waitForFunction(()=>branchEvents.filter(e=>e.type==='branchResult'&&!e.accepted).length===2);
-  assert.equal(await page.evaluate(()=>game.progress.branch),'assault');
+  assert.equal(await page.evaluate(()=>game.progress.branch),'bulwark');
   await page.waitForFunction(()=>performance.now()-game.lastShoot>game.shotProfile.fireCooldown+20);
   await page.evaluate(()=>game.shoot());
-  const projectile=await until(()=>messages.find(m=>m.type==='projectileCreated'&&m.projectile.playerId===shooter.id&&m.projectile.damage===21));
-  assert.equal(projectile.projectile.speed,R.PACE.bullet);
-  await page.locator('[data-stat="attack"]').tap();await page.waitForFunction(()=>game.shotProfile.damage===22&&game.progress.points===3);
+  const projectile=await until(()=>messages.find(m=>m.type==='projectileCreated'&&m.projectile.playerId===shooter.id&&Math.abs(m.projectile.speed-R.PACE.bullet*.9)<1e-8));
+  near(projectile.projectile.speed,R.PACE.bullet*.9);assert.equal(projectile.projectile.damage,18);
+  await page.locator('[data-stat="bullet"]').tap();await page.waitForFunction(()=>game.progress.points===3&&Math.abs(game.shotProfile.speed-ShotRules.PACE.bullet*.9*1.08)<1e-8);
   await page.locator('#leaveBtn').click();await page.waitForSelector('#mainMenu:not(.hidden)');
-  await page.locator('#startBtn').click();await page.waitForFunction(()=>game.player&&game.progress?.branch==='assault');
-  assert.equal(await page.evaluate(()=>game.shotProfile.damage),22);
+  await page.locator('#startBtn').click();await page.waitForFunction(()=>game.player&&game.progress?.branch==='bulwark');
+  near(await page.evaluate(()=>game.shotProfile.speed),R.PACE.bullet*.9*1.08);near(await page.evaluate(()=>game.shotProfile.move),R.PACE.move);
   assert(await page.locator('#branchChosen').isVisible());assert.deepEqual(errors,[]);
   console.log('PASS real PvP XP to Lv.5, three branches & tradeoffs, no early/repeat choice, non-modal mobile/landscape UI, authoritative shot, points and rejoin');
  }finally{if(target)target.close();if(browser)await browser.close();server.kill();}
