@@ -9,7 +9,7 @@ class Game {
     this.player=null;this.playerNetId=null;this.otherPlayers=new Map();this.bots=new Map();this.poses=new Map();this.projectiles=new Map();
     this.killFeed=[];this.particles=[];this.keys=Object.create(null);this.selectedColor=R.colors[0];
     this.socket=null;this.joining=false;this.retry=1000;this.lastSend=0;this.lastShoot=0;this.seq=0;
-    this.touchAim=false;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
+    this.movePointer=null;this.tapMark=null;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
     this.size={w:0,h:0,dpr:1};this.camera={x:600,y:600,scale:1};this.lastFrame=performance.now();
     this.resize();window.addEventListener('resize',()=>this.resize());
     if(window.visualViewport)window.visualViewport.addEventListener('resize',()=>this.resize());
@@ -123,8 +123,8 @@ class Game {
     this.updateHud();
   }
   resetInput(){
-    this.keys=Object.create(null);this.move={x:0,y:0,active:false};this.touchAim=false;this.mouse.active=false;
-    for(const id of ['joystickKnob','aimKnob'])$(id).style.transform='translate(-50%,-50%)';
+    this.keys=Object.create(null);this.mouse.active=false;this.tapMark=null;
+    this.releaseStick();
   }
   bind(){
     // Disable double-tap enlargement on the play surface without blocking
@@ -171,32 +171,39 @@ class Game {
     });
     this.canvas.addEventListener('pointerdown',e=>{
       if(!this.player||e.button!==0)return;
+      // Touch anywhere on the battlefield to aim and fire, even while the
+      // other finger holds the movement stick. Desktop controls are unchanged.
+      if(e.pointerType==='touch'){
+        e.preventDefault();this.mouse.active=false;
+        this.tapMark={x:e.clientX,y:e.clientY,until:performance.now()+280};
+      }
       this.aimAt(e.clientX,e.clientY);this.shoot();
     });
-    this.bindStick($('joystick'),$('joystickKnob'),false);
-    this.bindStick($('aimJoystick'),$('aimKnob'),true);
+    this.bindStick($('joystick'),$('joystickKnob'));
   }
-  bindStick(el,knob,aim){
-    let id=null,last={x:0,y:0};
+  releaseStick(){
+    const el=$('joystick'),id=this.movePointer;
+    this.movePointer=null;this.move={x:0,y:0,active:false};
+    $('joystickKnob').style.transform='translate(-50%,-50%)';
+    if(id!==null&&el.hasPointerCapture(id))el.releasePointerCapture(id);
+  }
+  bindStick(el,knob){
     const update=e=>{
       const r=el.getBoundingClientRect(),radius=r.width*.33;
       const x=(e.clientX-r.left-r.width/2)/radius,y=(e.clientY-r.top-r.height/2)/radius;
       const len=Math.hypot(x,y),scale=len>1?1/len:1;
-      last={x:x*scale,y:y*scale};
-      knob.style.transform='translate(calc(-50% + '+last.x*radius+'px),calc(-50% + '+last.y*radius+'px))';
-      if(aim){this.touchAim=true;this.mouse.active=false;const d=R.direction(last.x,last.y);if(this.player&&len>.13&&d){this.player.directionX=d.x;this.player.directionY=d.y;}}
-      else this.move={...last,active:true};
+      this.move={x:x*scale,y:y*scale,active:true};
+      knob.style.transform='translate(calc(-50% + '+this.move.x*radius+'px),calc(-50% + '+this.move.y*radius+'px))';
     };
-    el.addEventListener('pointerdown',e=>{if(!this.player||id!==null)return;e.preventDefault();id=e.pointerId;el.setPointerCapture(id);update(e);});
-    el.addEventListener('pointermove',e=>{if(e.pointerId===id&&el.hasPointerCapture(id))update(e);});
-    const finish=(e,fire)=>{
-      if(e.pointerId!==id)return;id=null;knob.style.transform='translate(-50%,-50%)';
-      if(aim){this.touchAim=false;if(fire&&this.player)this.shoot();}
-      else this.move={x:0,y:0,active:false};
-    };
-    el.addEventListener('pointerup',e=>finish(e,true));
-    el.addEventListener('pointercancel',e=>finish(e,false));
-    el.addEventListener('lostpointercapture',e=>finish(e,false));
+    el.addEventListener('pointerdown',e=>{
+      if(!this.player||this.movePointer!==null||e.button!==0)return;
+      e.preventDefault();this.movePointer=e.pointerId;el.setPointerCapture(e.pointerId);update(e);
+    });
+    el.addEventListener('pointermove',e=>{if(e.pointerId===this.movePointer&&el.hasPointerCapture(e.pointerId))update(e);});
+    const finish=e=>{if(e.pointerId===this.movePointer)this.releaseStick();};
+    el.addEventListener('pointerup',finish);
+    el.addEventListener('pointercancel',finish);
+    el.addEventListener('lostpointercapture',finish);
   }
   aimAt(x,y){
     if(!this.player)return;
@@ -277,8 +284,16 @@ class Game {
     for(const p of this.particles){ctx.globalAlpha=Math.min(1,p.life/15);ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,3,3);}ctx.globalAlpha=1;
     ctx.restore();
     const vignette=ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.27,w/2,h/2,Math.max(w,h)*.7);vignette.addColorStop(0,'#0000');vignette.addColorStop(1,'#0109129c');ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
-    if(this.player&&this.mouse.active&&!this.touchAim){
+    if(this.player&&this.mouse.active){
       ctx.strokeStyle='#b9f6ffb3';ctx.lineWidth=1.3;const x=this.mouse.x,y=this.mouse.y;ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.moveTo(x-15,y);ctx.lineTo(x-7,y);ctx.moveTo(x+7,y);ctx.lineTo(x+15,y);ctx.moveTo(x,y-15);ctx.lineTo(x,y-7);ctx.moveTo(x,y+7);ctx.lineTo(x,y+15);ctx.stroke();
+    }
+    if(this.player&&this.tapMark){
+      const left=this.tapMark.until-performance.now();
+      if(left>0){
+        const {x,y}=this.tapMark;
+        ctx.save();ctx.globalAlpha=left/280;ctx.strokeStyle='#ffcf8b';ctx.lineWidth=1.6;
+        ctx.beginPath();ctx.arc(x,y,10+(1-left/280)*7,0,Math.PI*2);ctx.stroke();ctx.restore();
+      }else this.tapMark=null;
     }
   }
   drawWall(ctx,w){
