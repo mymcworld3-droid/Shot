@@ -76,7 +76,7 @@ function projectileSnapshot(){return {type:'projectilesUpdate',projectiles:[...p
 function snapshot(ws){send(ws,{type:'currentPlayers',players:[...players.values()].map(publicPlayer)});send(ws,botSnapshot());send(ws,projectileSnapshot());}
 function spawn(){
   for(let i=0;i<150;i++){
-    const x=300+Math.random()*600,y=300+Math.random()*600;
+    const x=R.MAP_WIDTH*(1/6+Math.random()*2/3),y=R.MAP_HEIGHT*(1/6+Math.random()*2/3);
     if(!R.playerBlocked(x,y)&&[...players.values(),...bots.values()].every(p=>Math.hypot(p.x-x,p.y-y)>65)) return {x,y};
   }
   for(let y=40;y<R.MAP_HEIGHT-40;y+=40)for(let x=40;x<R.MAP_WIDTH-40;x+=40)
@@ -125,8 +125,8 @@ function shoot(p,dx,dy,requestId){
   }
   p.lastShoot=now;p.directionX=d.x;p.directionY=d.y;
   const c=isBot?AI.profile(p):null;
-  const a=isBot?{damage:c.damage,radius:p.boss?5:4,speed:c.bulletSpeed,spread:p.boss?(AI.isEnraged(p)?5:c.spread):1}:p.stats;
-  R.shotDirections(d.x,d.y,a.spread,p.boss?(AI.isEnraged(p)?72:48):35).forEach((v,pellet)=>{
+  const a=isBot?{damage:c.damage,radius:p.boss?5:4,speed:c.bulletSpeed,spread:p.boss?(AI.isEnraged(p)?5:c.spread):c.spread}:p.stats;
+  R.shotDirections(d.x,d.y,a.spread,p.boss?(AI.isEnraged(p)?72:48):isBot?c.spreadDegrees:35).forEach((v,pellet)=>{
     const proj={id:randomUUID(),x:p.x,y:p.y,directionX:v.x,directionY:v.y,playerId:p.id,radius:a.radius,speed:a.speed,damage:a.damage,bounces:0,color:p.color,createdAt:now,source:isBot?'bot':'player',shotId,pellet,history:[{at:now,x:p.x,y:p.y}]};
     projectiles.set(proj.id,proj);broadcast({type:'projectileCreated',projectile:publicProjectile(proj)});
   });

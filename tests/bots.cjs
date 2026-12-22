@@ -15,7 +15,7 @@ async function until(pred,timeout=12000){
 }
 (async()=>{
  // The route must lead around the long central wall, not through it.
- const start={x:500,y:600},goal={x:700,y:600},route=AI.plan(start,goal);
+ const start={x:800,y:900},goal={x:1000,y:900},route=AI.plan(start,goal);
  assert(route.length>2,'wall bypass route');
  let prev=start;for(const point of route){assert(AI.clear(prev,point,true),'blocked route');prev=point;}
  assert(AI.clear(prev,goal,true),'goal reachable');

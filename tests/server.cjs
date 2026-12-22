@@ -29,7 +29,7 @@ function route(start,target){
  const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0',SHOT_BOSS_ENABLED:'0'},stdio:'inherit'});
  const clients=[];
  try{
-  await delay(350);
+  for(let i=0;i<80;i++){try{if((await fetch(URL.replace('ws','http')+'/healthz')).ok)break;}catch{}await delay(100); }
   const make=async name=>{
    const ws=new WebSocket(URL),messages=[];clients.push(ws);
    ws.on('message',data=>messages.push(JSON.parse(data)));
@@ -52,7 +52,7 @@ function route(start,target){
     prev=p;
    }
   };
-  await Promise.all([go(a,{x:400,y:320}),go(b,{x:500,y:320})]);
+  await Promise.all([go(a,{x:700,y:620}),go(b,{x:800,y:620})]);
   a.send({type:'shoot',directionX:1,directionY:0});
   a.send({type:'shoot',directionX:1,directionY:0});
   const firstShot=await until(()=>a.messages.find(m=>m.type==='projectileCreated'&&m.projectile.playerId===a.player.id));
