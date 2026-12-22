@@ -638,9 +638,9 @@ class Game {
     ctx.fillStyle=look.core;ctx.beginPath();ctx.arc(0,0,Math.max(1.6,r*(own?.42:.59)),0,Math.PI*2);ctx.fill();
     ctx.strokeStyle=look.edge;ctx.lineWidth=own?1.2:1.6;
     ctx.beginPath();
-    if(own){ctx.arc(0,0,r+.4,0,Math.PI*2);}
+    if(own||p.source!=='bot'){ctx.arc(0,0,r+.4,0,Math.PI*2);}
     else{
-      // A thin diamond warning outline distinguishes hostility even without color.
+      // Only NPC and Boss projectiles carry the diamond warning outline.
       const d=r+3;ctx.moveTo(d,0);ctx.lineTo(0,d);ctx.lineTo(-d,0);ctx.lineTo(0,-d);ctx.closePath();
     }
     ctx.stroke();ctx.restore();
