@@ -6,6 +6,7 @@ const path = require('path');
 const {randomUUID} = require('crypto');
 const R = require('./rules');
 const AI = require('./bot-ai');
+const Spawn = require('./spawn-policy');
 const configuredBots=Number(process.env.SHOT_BOT_COUNT??AI.CONFIG.count);
 const BOSS_ENABLED=process.env.SHOT_BOSS_ENABLED!=='0';
 const BOT_COUNT=Number.isFinite(configuredBots)?Math.max(0,Math.min(12,Math.floor(configuredBots))):AI.CONFIG.count;
@@ -83,13 +84,7 @@ function publicProjectile(p){const {history,endedAt,...data}=p;return data;}
 function projectileSnapshot(){return {type:'projectilesUpdate',projectiles:[...projectiles.values()].filter(p=>!p.endedAt).map(publicProjectile)};}
 function snapshot(ws){send(ws,{type:'currentPlayers',players:[...players.values()].map(publicPlayer)});send(ws,botSnapshot());send(ws,projectileSnapshot());}
 function spawn(){
-  for(let i=0;i<150;i++){
-    const x=R.MAP_WIDTH*(1/6+Math.random()*2/3),y=R.MAP_HEIGHT*(1/6+Math.random()*2/3);
-    if(!R.playerBlocked(x,y)&&[...players.values(),...bots.values()].every(p=>Math.hypot(p.x-x,p.y-y)>65)) return {x,y};
-  }
-  for(let y=40;y<R.MAP_HEIGHT-40;y+=40)for(let x=40;x<R.MAP_WIDTH-40;x+=40)
-    if(!R.playerBlocked(x,y)&&[...players.values(),...bots.values()].every(p=>Math.hypot(p.x-x,p.y-y)>40))return {x,y};
-  return null;
+  return Spawn.chooseSpawn([...players.values()],[...bots.values()],[...projectiles.values()]);
 }
 function destroyProjectile(id){if(projectiles.delete(id))broadcast({type:'projectileDestroyed',projectileId:id});}
 function leave(ws,notify=true){
@@ -184,7 +179,7 @@ wss.on('connection',ws=>{
     if(data.type==='netPing'){if(Number.isFinite(data.sent))send(ws,{type:'netPong',sent:data.sent,serverRewind:Math.min(MAX_REWIND,Math.round(ws.rtt/2))});return;}
     if(data.type==='playerJoin'){
       if(players.has(ws.playerId))return send(ws,{type:'joinRejected',message:'你已在戰場中'});
-      const point=spawn();if(!point)return send(ws,{type:'joinRejected',message:'戰場已滿，請稍後再試'});
+      const point=spawn();if(!point)return send(ws,{type:'joinRejected',message:'戰場暫時沒有安全出生點，請稍後再試'});
       const name=typeof data.displayName==='string'?data.displayName.slice(0,32):'';
       const displayName=name.trim()?name:'訪客'+Math.floor(1000+Math.random()*9000),stats=R.statsFor(displayName,ws.progress);
       const p={...point,id:randomUUID(),name:displayName,color:R.colors.includes(data.color)?data.color:R.colors[0],directionX:1,directionY:0,hp:stats.maxHp,stats,progress:ws.progress,streak:0,botsDefeated:0,bossesDefeated:0,lastHitAt:Date.now(),lastUpdate:Date.now(),moveCredit:stats.move*8,lastMoveSeq:0,lastShoot:0,lastShotId:0,lastUpgradeId:0,lastBranchId:0,ws};
