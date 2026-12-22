@@ -40,9 +40,12 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
        const panel=document.querySelector('#upgradePanel'),p=rect(panel);
        const other=[...document.querySelectorAll('#bossPanel,.minimap-panel,#leaveBtn,.battle-hint')].filter(el=>el.getBoundingClientRect().width>0).map(rect);
        const rows=[...panel.querySelectorAll('.upgrade-row')].map(row=>({meter:rect(row.querySelector('.upgrade-meter')),label:rect(row.querySelector('.upgrade-label')),end:rect(row.querySelector('.upgrade-meter-end')),button:rect(row.querySelector('button'))}));
-       return {p,other,rows,w:innerWidth,h:innerHeight};
+       const boss=rect(document.querySelector('#bossPanel')),upper=[...document.querySelectorAll('.health-panel,.minimap-panel,#leaveBtn')].map(rect);
+       return {p,other,rows,boss,upper,w:innerWidth,h:innerHeight};
      });
-     const {p:box,w,h,other,rows}=layout;
+     const {p:box,w,h,other,rows,boss,upper}=layout;
+     assert(boss.y>=0&&boss.y<45&&boss.right<=w,'boss must be at top '+JSON.stringify({size,boss}));
+     assert(upper.every(r=>boss.right<=r.x||boss.x>=r.right||boss.bottom<=r.y||boss.y>=r.bottom),'boss overlaps top HUD '+JSON.stringify({size,boss,upper}));
      assert(box.x>=0&&box.y>=0&&box.right<=w&&box.bottom<=h&&w-box.right<40&&h-box.bottom<40,'compact lower-right bounds '+JSON.stringify(size));
      assert(other.every(r=>box.right<=r.x||box.x>=r.right||box.bottom<=r.y||box.y>=r.bottom),'HUD overlap '+JSON.stringify({size,box,other}));
      for(const row of rows){assert(row.label.right<=row.end.x+1&&row.end.right<=row.meter.right,'upgrade text fits '+JSON.stringify(size));assert(row.button.width>=24&&row.button.height>=24,'upgrade target too small');}
@@ -60,13 +63,31 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
        if(!b)return {defeated:true};
        const dx=b.targetX-p.x,dy=b.targetY-p.y,n=Math.ceil(Math.hypot(dx,dy)/8);
        const clear=Array.from({length:n},(_,i)=>{const t=(i+1)/n,x=p.x+dx*t,y=p.y+dy*t;return !ShotRules.walls.some(w=>x>=w.x-3&&x<=w.x+w.w+3&&y>=w.y-3&&y<=w.y+w.h+3);}).every(Boolean);
-       return {dx,dy,clear,enraged:b.enraged,volley:events.filter(m=>m.type==='projectileCreated'&&m.projectile.playerId===b.id).length};
+       // Sidestep a nearby incoming projectile using legal keyboard movement.
+       const threats=[...game.projectiles.values()].filter(t=>{
+         if(t.playerId!==b.id)return false;
+         const x=p.x-t.x,y=p.y-t.y,a=x*t.directionX+y*t.directionY,c=Math.abs(x*t.directionY-y*t.directionX);
+         return a>=0&&a<135&&c<38;
+       });
+       let dodge=null;
+       if(threats.length){
+         let best=-Infinity;
+         for(const [key,x,y] of [['d',1,0],['a',-1,0],['s',0,1],['w',0,-1]]){
+           const nx=p.x+x*38,ny=p.y+y*38;
+           if([.25,.5,.75,1].some(t=>ShotRules.playerBlocked(p.x+x*38*t,p.y+y*38*t)))continue;
+           const score=Math.min(...threats.map(t=>Math.abs((nx-t.x)*t.directionY-(ny-t.y)*t.directionX)));
+           if(score>best){best=score;dodge=key;}
+         }
+       }
+       return {dx,dy,clear,dodge,enraged:b.enraged,volley:events.filter(m=>m.type==='projectileCreated'&&m.projectile.playerId===b.id).length};
      });
      assert(!s.dead,'boss should be defeatable solo with evasive time');
      if(s.defeated)break;
      if(s.enraged)phase2=true;if(s.volley>=3)firstFire=true;
      if(s.clear&&firstFire){await page.evaluate(({dx,dy})=>{const d=ShotRules.direction(dx,dy);if(d){game.player.directionX=d.x;game.player.directionY=d.y;game.shoot();}},{dx:s.dx,dy:s.dy});}
-     await delay(180);
+     if(s.dodge)await page.keyboard.down(s.dodge);
+     await delay(140);
+     if(s.dodge)await page.keyboard.up(s.dodge);
    }
    await page.waitForFunction(()=>game.player&&game.progress?.level>=3,{},{timeout:5000});
    assert(firstFire,'boss actually fires 3-pellet volley');assert(phase2,'boss enters phase 2');

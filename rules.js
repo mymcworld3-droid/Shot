@@ -16,8 +16,15 @@
     {key:'bullet',name:'彈道加速',description:'彈速 +8%',step:.08},
     {key:'reload',name:'快速裝填',description:'射擊間隔 -5%',step:.05}
   ]);
+  const BRANCH_LEVEL=5;
+  const BRANCHES=Object.freeze([
+    Object.freeze({key:'bulwark',name:'重裝堡壘',short:'重裝',accent:'#76c9ed',bonus:'生命上限 +6',tradeoff:'移速 −10%',hp:6,move:.90,damage:0,speed:1,cooldown:1}),
+    Object.freeze({key:'assault',name:'重砲突擊',short:'重砲',accent:'#ffa477',bonus:'每發傷害 +3',tradeoff:'射擊間隔 +10%',hp:0,move:1,damage:3,speed:1,cooldown:1.10}),
+    Object.freeze({key:'scout',name:'疾風獵手',short:'疾風',accent:'#74e7b9',bonus:'移速 +15%・彈速 +12%',tradeoff:'生命上限 −2',hp:-2,move:1.15,damage:0,speed:1.12,cooldown:1})
+  ]);
+  const branchFor=key=>BRANCHES.find(b=>b.key===key)||null;
   const XP_REWARDS=Object.freeze({bot:50,player:80,boss:250});
-  function newProgress(){return {level:1,xp:0,points:0,upgrades:Object.fromEntries(UPGRADES.map(u=>[u.key,0]))};}
+  function newProgress(){return {level:1,xp:0,points:0,branch:null,upgrades:Object.fromEntries(UPGRADES.map(u=>[u.key,0]))};}
   const xpNeeded=level=>100+50*(level-1);
   function awardXP(progress,amount){
     progress.xp+=amount;let gained=0;
@@ -30,10 +37,15 @@
     if(!UPGRADES.some(u=>u.key===key)||progress.points<1||progress.upgrades[key]>=UPGRADE_CAP)return false;
     progress.upgrades[key]++;progress.points--;return true;
   }
+  function chooseBranch(progress,key){
+    if(progress.level<BRANCH_LEVEL||progress.branch||!branchFor(key))return false;
+    progress.branch=key;return true;
+  }
   function statsFor(name,progress){
     const a=abilities(name),u=progress?.upgrades||{};
     const rank=k=>clamp(Number(u[k])||0,0,UPGRADE_CAP);
-    return {...a,maxHp:10+2*rank('health'),damage:a.damage+rank('attack'),move:PACE.move*(1+.05*rank('move')),speed:a.speed*(1+.08*rank('bullet')),fireCooldown:Math.round(PACE.fireCooldown*(1-.05*rank('reload')))};
+    const b=branchFor(progress?.branch);
+    return {...a,maxHp:10+2*rank('health')+(b?.hp||0),damage:a.damage+rank('attack')+(b?.damage||0),move:PACE.move*(1+.05*rank('move'))*(b?.move||1),speed:a.speed*(1+.08*rank('bullet'))*(b?.speed||1),fireCooldown:Math.round(PACE.fireCooldown*(1-.05*rank('reload'))*(b?.cooldown||1))};
   }
   const colors = ['#3498db','#e74c3c','#2ecc71','#f1c40f','#9b59b6'];
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -90,5 +102,5 @@
   function spaced(name){return name.startsWith('    ')&&name.endsWith('    ');}
   function ex(name){return /^ex/i.test(name);}
   function abilities(name){return {damage:spaced(name)?18:ex(name)?7:10,radius:spaced(name)?10:5,speed:ex(name)?PACE.spreadBullet:PACE.bullet,spread:ex(name)?4:1,defense:/def/i.test(name)};}
-  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,PACE,UPGRADES,UPGRADE_CAP,XP_REWARDS,newProgress,xpNeeded,awardXP,spendPoint,statsFor,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,shotDirections,historicalPoint,hiddenName,abilities};
+  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,PACE,UPGRADES,UPGRADE_CAP,BRANCH_LEVEL,BRANCHES,branchFor,chooseBranch,XP_REWARDS,newProgress,xpNeeded,awardXP,spendPoint,statsFor,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,shotDirections,historicalPoint,hiddenName,abilities};
 });

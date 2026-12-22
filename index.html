@@ -53,6 +53,15 @@
       <div id="upgradeList" class="upgrade-list"></div>
       <p id="upgradeStatus" class="upgrade-status" role="status" hidden></p>
     </section>
+    <section id="branchPanel" class="branch-panel" aria-label="機體專精" hidden>
+      <div id="branchOptions" class="branch-options" hidden>
+        <p class="branch-instruction">選定後不可變更 · 不消耗點數</p>
+        <div id="branchList" class="branch-list"></div>
+        <p id="branchStatus" role="status" hidden></p>
+      </div>
+      <button type="button" id="branchToggle" class="branch-toggle" aria-controls="branchOptions" aria-expanded="false"><span>Lv. 5 專精選擇</span><b aria-hidden="true">▲</b></button>
+      <div id="branchChosen" class="branch-chosen" hidden><span>機體專精</span><strong id="branchName"></strong></div>
+    </section>
     <div class="battle-hint desktop-hint">WASD 移動 · 點擊射擊</div><div class="battle-hint touch-hint">拖曳移動・放開射擊</div>
     <div id="joystick" class="joystick" aria-label="移動搖桿"><div class="stick-ring" aria-hidden="true"></div><div id="joystickKnob" class="joystick-knob" aria-hidden="true"></div><span>移動</span></div>
   </section>
