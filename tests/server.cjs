@@ -26,7 +26,7 @@ function route(start,target){
  throw Error('No path to test point');
 }
 (async()=>{
- const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0'},stdio:'inherit'});
+ const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0',SHOT_BOSS_ENABLED:'0'},stdio:'inherit'});
  const clients=[];
  try{
   await delay(350);
@@ -63,6 +63,7 @@ function route(start,target){
   await delay(R.PACE.fireCooldown+30);a.send({type:'shoot',directionX:1,directionY:0});
   const hit=await until(()=>a.messages.find(m=>m.type==='playerHit'&&m.playerId===b.player.id));
   assert.equal(hit.killerId,a.player.id);assert.equal(hit.streak,1);assert.equal(hit.victimName,'Beta');
+  const earned=await until(()=>a.messages.find(m=>m.type==='progressUpdate'));assert.equal(earned.xpGained,R.XP_REWARDS.player);assert.equal(earned.progress.xp,80);
   // Defeated socket can join again without opening a new connection.
   b.send({type:'playerJoin',displayName:'exBeta',color:'#e74c3c'});
   const rejoin=await until(()=>b.messages.filter(m=>m.type==='joinAck')[1]);assert.notEqual(rejoin.id,b.player.id);

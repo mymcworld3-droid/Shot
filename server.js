@@ -7,6 +7,7 @@ const {randomUUID} = require('crypto');
 const R = require('./rules');
 const AI = require('./bot-ai');
 const configuredBots=Number(process.env.SHOT_BOT_COUNT??AI.CONFIG.count);
+const BOSS_ENABLED=process.env.SHOT_BOSS_ENABLED!=='0';
 const BOT_COUNT=Number.isFinite(configuredBots)?Math.max(0,Math.min(12,Math.floor(configuredBots))):AI.CONFIG.count;
 
 // Serve only public game assets; repository files and traversal paths are not exposed.
@@ -35,7 +36,25 @@ const players=new Map(),bots=new Map(),projectiles=new Map(),botRespawn=new Map(
 const FRAME=1000/60,MAX_REWIND=180;
 const send=(ws,data)=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(data));};
 function broadcast(data,exclude=null){for(const ws of wss.clients){if(ws!==exclude&&ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<512*1024)send(ws,data);}}
-function publicPlayer(p){return {id:p.id,displayName:R.hiddenName(p.name),x:p.x,y:p.y,directionX:p.directionX,directionY:p.directionY,hp:p.hp,color:p.color,streak:p.streak,botsDefeated:p.botsDefeated||0};}
+function publicPlayer(p){return {id:p.id,displayName:R.hiddenName(p.name),x:p.x,y:p.y,directionX:p.directionX,directionY:p.directionY,hp:p.hp,maxHp:p.stats.maxHp,level:p.progress.level,color:p.color,streak:p.streak,botsDefeated:p.botsDefeated||0,bossesDefeated:p.bossesDefeated||0};}
+function progression(p){return {level:p.progress.level,xp:p.progress.xp,xpNeeded:R.xpNeeded(p.progress.level),points:p.progress.points,upgrades:{...p.progress.upgrades},stats:{...p.stats}};}
+function reward(p,target){
+  if(p.kind==='bot')return;
+  const amount=R.XP_REWARDS[target],levels=R.awardXP(p.progress,amount);
+  send(p.ws,{type:'progressUpdate',progress:progression(p),xpGained:amount,levelsGained:levels});
+}
+function upgrade(p,data){
+  const requestId=data.requestId;
+  if(!Number.isSafeInteger(requestId)||requestId<=p.lastUpgradeId)return;
+  p.lastUpgradeId=requestId;
+  const oldMax=p.stats.maxHp,accepted=R.spendPoint(p.progress,data.stat);
+  if(accepted){
+    p.stats=R.statsFor(p.name,p.progress);
+    p.hp=Math.min(p.stats.maxHp,p.hp+p.stats.maxHp-oldMax);
+    broadcast({type:'playerUpdate',player:publicPlayer(p)},p.ws);
+  }
+  send(p.ws,{type:'upgradeResult',requestId,accepted,progress:progression(p),hp:p.hp});
+}
 function botSnapshot(){return {type:'botsUpdate',bots:[...bots.values()].map(b=>AI.publicBot(b))};}
 function publicProjectile(p){const {history,endedAt,...data}=p;return data;}
 function projectileSnapshot(){return {type:'projectilesUpdate',projectiles:[...projectiles.values()].filter(p=>!p.endedAt).map(publicProjectile)};}
@@ -54,27 +73,29 @@ function leave(ws,notify=true){
   const p=players.get(ws.playerId);
   if(p&&p.ws===ws){players.delete(p.id);for(const [id,proj] of projectiles)if(proj.playerId===p.id)destroyProjectile(id);if(notify)broadcast({type:'playerLeft',playerId:p.id});}
   ws.playerId=null;
-  if(!players.size){for(const [id,proj] of projectiles)if(proj.source==='bot')destroyProjectile(id);bots.clear();botRespawn.clear();broadcast(botSnapshot());}
+  if(!players.size){for(const [id,proj] of projectiles)if(proj.source==='bot')destroyProjectile(id);bots.clear();broadcast(botSnapshot());}
 }
 function hit(victim,proj){
   const shooter=players.get(proj.playerId)||bots.get(proj.playerId);
   if(!shooter||shooter.id===victim.id||victim.kind==='bot'&&shooter.kind==='bot')return;
-  const damage=victim.kind!=='bot'&&R.abilities(victim.name).defense?Math.ceil(proj.damage/2):proj.damage;
+  const damage=victim.kind!=='bot'&&victim.stats.defense?Math.ceil(proj.damage/2):proj.damage;
   victim.hp=Math.max(0,victim.hp-damage);victim.lastHitAt=Date.now();
   destroyProjectile(proj.id);
   if(victim.kind==='bot'){
     if(!victim.hp){
-      bots.delete(victim.id);botRespawn.set(victim.slot,Date.now()+AI.CONFIG.respawn);
+      bots.delete(victim.id);botRespawn.set(victim.slot,Date.now()+AI.profile(victim).respawn);
       for(const [id,p] of projectiles)if(p.playerId===victim.id)destroyProjectile(id);
-      shooter.botsDefeated=(shooter.botsDefeated||0)+1;
-      broadcast({type:'botDestroyed',botId:victim.id,x:victim.x,y:victim.y,displayName:victim.name,killerId:shooter.id,killerName:R.hiddenName(shooter.name),botsDefeated:shooter.botsDefeated});
+      if(victim.boss)shooter.bossesDefeated=(shooter.bossesDefeated||0)+1;
+      else shooter.botsDefeated=(shooter.botsDefeated||0)+1;
+      reward(shooter,victim.boss?'boss':'bot');
+      broadcast({type:'botDestroyed',boss:!!victim.boss,botId:victim.id,x:victim.x,y:victim.y,displayName:victim.name,killerId:shooter.id,killerName:R.hiddenName(shooter.name),botsDefeated:shooter.botsDefeated,bossesDefeated:shooter.bossesDefeated});
       broadcast(botSnapshot());
     }
     return;
   }
   broadcast({type:'hpUpdate',playerId:victim.id,hp:victim.hp});
   if(!victim.hp){
-    if(shooter.kind!=='bot')shooter.streak++;
+    if(shooter.kind!=='bot'){shooter.streak++;reward(shooter,'player');}
     broadcast({type:'playerHit',playerId:victim.id,killerId:shooter.id,killerType:shooter.kind==='bot'?'bot':'player',victimName:R.hiddenName(victim.name),killerName:R.hiddenName(shooter.name),streak:shooter.streak});
     leave(victim.ws,false);
   }
@@ -84,28 +105,34 @@ function shoot(p,dx,dy,requestId){
   const shotId=!isBot&&Number.isSafeInteger(requestId)&&requestId>0?requestId:null;
   if(shotId!==null&&shotId<=p.lastShotId)return;
   if(shotId!==null)p.lastShotId=shotId;
-  if(!d||now-p.lastShoot<(isBot?100:R.PACE.fireCooldown)){
+  if(!d||now-p.lastShoot<(isBot?100:p.stats.fireCooldown)){
     if(shotId!==null)send(p.ws,{type:'shotRejected',shotId});return;
   }
   p.lastShoot=now;p.directionX=d.x;p.directionY=d.y;
-  const a=isBot?{damage:AI.CONFIG.damage,radius:4,speed:AI.CONFIG.bulletSpeed,spread:1}:R.abilities(p.name);
-  R.shotDirections(d.x,d.y,a.spread).forEach((v,pellet)=>{
+  const c=isBot?AI.profile(p):null;
+  const a=isBot?{damage:c.damage,radius:p.boss?5:4,speed:c.bulletSpeed,spread:p.boss?(AI.isEnraged(p)?5:c.spread):1}:p.stats;
+  R.shotDirections(d.x,d.y,a.spread,p.boss?(AI.isEnraged(p)?72:48):35).forEach((v,pellet)=>{
     const proj={id:randomUUID(),x:p.x,y:p.y,directionX:v.x,directionY:v.y,playerId:p.id,radius:a.radius,speed:a.speed,damage:a.damage,bounces:0,color:p.color,createdAt:now,source:isBot?'bot':'player',shotId,pellet,history:[{at:now,x:p.x,y:p.y}]};
     projectiles.set(proj.id,proj);broadcast({type:'projectileCreated',projectile:publicProjectile(proj)});
   });
 }
 function updateBots(now){
-  if(!players.size||!BOT_COUNT)return;
+  if(!players.size)return;
   const activeSlots=new Set([...bots.values()].map(b=>b.slot));
   for(let slot=0;slot<BOT_COUNT;slot++){
     if(activeSlots.has(slot)||now<(botRespawn.get(slot)||0))continue;
     const b=AI.spawnBot(slot,players,bots,now);
     if(b){bots.set(b.id,b);botRespawn.delete(slot);}else botRespawn.set(slot,now+1000);
   }
+  if(BOSS_ENABLED&&!activeSlots.has('boss')&&now>=(botRespawn.get('boss')||0)){
+    const boss=AI.spawnBot('boss',players,bots,now,true);
+    if(boss){bots.set(boss.id,boss);botRespawn.delete('boss');}
+    else botRespawn.set('boss',now+1000);
+  }
   for(const bot of bots.values())AI.updateBot(bot,players,now,shoot);
 }
 wss.on('connection',ws=>{
-  ws.isAlive=true;ws.rtt=0;ws.lastPong=Date.now();
+  ws.progress=R.newProgress();ws.isAlive=true;ws.rtt=0;ws.lastPong=Date.now();
   ws.on('pong',payload=>{
     ws.isAlive=true;ws.lastPong=Date.now();
     if(String(payload)===String(ws.probeAt)){
@@ -125,14 +152,16 @@ wss.on('connection',ws=>{
       if(players.has(ws.playerId))return send(ws,{type:'joinRejected',message:'你已在戰場中'});
       const point=spawn();if(!point)return send(ws,{type:'joinRejected',message:'戰場已滿，請稍後再試'});
       const name=typeof data.displayName==='string'?data.displayName.slice(0,32):'';
-      const p={...point,id:randomUUID(),name:name.trim()?name:'訪客'+Math.floor(1000+Math.random()*9000),color:R.colors.includes(data.color)?data.color:R.colors[0],directionX:1,directionY:0,hp:10,streak:0,botsDefeated:0,lastHitAt:Date.now(),lastUpdate:Date.now(),moveCredit:R.PACE.move*8,lastMoveSeq:0,lastShoot:0,lastShotId:0,ws};
+      const displayName=name.trim()?name:'訪客'+Math.floor(1000+Math.random()*9000),stats=R.statsFor(displayName,ws.progress);
+      const p={...point,id:randomUUID(),name:displayName,color:R.colors.includes(data.color)?data.color:R.colors[0],directionX:1,directionY:0,hp:stats.maxHp,stats,progress:ws.progress,streak:0,botsDefeated:0,bossesDefeated:0,lastHitAt:Date.now(),lastUpdate:Date.now(),moveCredit:stats.move*8,lastMoveSeq:0,lastShoot:0,lastShotId:0,lastUpgradeId:0,ws};
       ws.playerId=p.id;players.set(p.id,p);
-      send(ws,{type:'joinAck',id:p.id,player:publicPlayer(p),shotProfile:R.abilities(p.name)});snapshot(ws);
+      send(ws,{type:'joinAck',id:p.id,player:publicPlayer(p),shotProfile:p.stats,progress:progression(p)});snapshot(ws);
       broadcast({type:'playerJoined',player:publicPlayer(p)},ws);return;
     }
     const p=players.get(ws.playerId);
     if(!p||p.ws!==ws)return;
     if(data.type==='playerLeave'){leave(ws);snapshot(ws);return;}
+    if(data.type==='upgrade'){upgrade(p,data);return;}
     // Trust only the player belonging to this WebSocket. Clients cannot report damage or delete players.
     if(data.type==='playerUpdate'){
       if(!Number.isFinite(data.x)||!Number.isFinite(data.y))return;
@@ -144,7 +173,7 @@ wss.on('connection',ws=>{
       const dx=data.x-p.x,dy=data.y-p.y,dist=Math.hypot(dx,dy);
       // A bounded movement budget tolerates short packet bursts without allowing
       // a new speed bonus on every packet. Collision remains authoritative.
-      p.moveCredit=Math.min(R.PACE.move*8,p.moveCredit+R.PACE.move*elapsed/FRAME);
+      p.moveCredit=Math.min(p.stats.move*8,p.moveCredit+p.stats.move*elapsed/FRAME);
       const allowed=p.moveCredit,factor=dist>allowed?allowed/dist:1;
       const ox=p.x,oy=p.y;R.movePlayer(p,dx*factor,dy*factor);
       p.moveCredit=Math.max(0,p.moveCredit-Math.hypot(p.x-ox,p.y-oy));
@@ -184,11 +213,11 @@ setInterval(()=>{
     }
     if(p.endedAt&&now-p.endedAt>MAX_REWIND)destroyProjectile(id);
   }
-  if(now>=nextSnapshot){nextSnapshot=now+50;broadcast(projectileSnapshot());if(BOT_COUNT&&players.size)broadcast(botSnapshot());}
+  if(now>=nextSnapshot){nextSnapshot=now+50;broadcast(projectileSnapshot());if((BOT_COUNT||BOSS_ENABLED)&&players.size)broadcast(botSnapshot());}
 },interval);
 setInterval(()=>{
   const now=Date.now();for(const p of players.values()){
-    if(p.hp<10&&now-p.lastHitAt>=3000){p.hp++;broadcast({type:'hpUpdate',playerId:p.id,hp:p.hp});}
+    if(p.hp<p.stats.maxHp&&now-p.lastHitAt>=3000){p.hp++;broadcast({type:'hpUpdate',playerId:p.id,hp:p.hp});}
   }
 },500);
 setInterval(()=>{for(const ws of wss.clients){if(Date.now()-ws.lastPong>30000){ws.terminate();continue;}if(ws.readyState===WebSocket.OPEN){ws.probeAt=Date.now();ws.ping(String(ws.probeAt));}}},2000);

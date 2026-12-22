@@ -8,6 +8,33 @@
   const walls = [{x:150,y:150,w:200,h:50},{x:850,y:150,w:200,h:50},{x:150,y:1000,w:200,h:50},{x:850,y:1000,w:200,h:50},{x:550,y:400,w:100,h:400},{x:250,y:500,w:50,h:200},{x:900,y:500,w:50,h:200}];
   // Movement and projectile speeds are world units per 60 Hz frame.
   const PACE = Object.freeze({move:3.2,bullet:7,spreadBullet:4.2,fireCooldown:450});
+  const UPGRADE_CAP=5;
+  const UPGRADES=Object.freeze([
+    {key:'health',name:'裝甲耐久',description:'生命上限 +2',step:2},
+    {key:'attack',name:'火力輸出',description:'每發傷害 +1',step:1},
+    {key:'move',name:'機械腿推進',description:'移動速度 +5%',step:.05},
+    {key:'bullet',name:'彈道加速',description:'彈速 +8%',step:.08},
+    {key:'reload',name:'快速裝填',description:'射擊間隔 -5%',step:.05}
+  ]);
+  const XP_REWARDS=Object.freeze({bot:50,player:80,boss:250});
+  function newProgress(){return {level:1,xp:0,points:0,upgrades:Object.fromEntries(UPGRADES.map(u=>[u.key,0]))};}
+  const xpNeeded=level=>100+50*(level-1);
+  function awardXP(progress,amount){
+    progress.xp+=amount;let gained=0;
+    while(progress.xp>=xpNeeded(progress.level)){
+      progress.xp-=xpNeeded(progress.level);progress.level++;progress.points++;gained++;
+    }
+    return gained;
+  }
+  function spendPoint(progress,key){
+    if(!UPGRADES.some(u=>u.key===key)||progress.points<1||progress.upgrades[key]>=UPGRADE_CAP)return false;
+    progress.upgrades[key]++;progress.points--;return true;
+  }
+  function statsFor(name,progress){
+    const a=abilities(name),u=progress?.upgrades||{};
+    const rank=k=>clamp(Number(u[k])||0,0,UPGRADE_CAP);
+    return {...a,maxHp:10+2*rank('health'),damage:a.damage+rank('attack'),move:PACE.move*(1+.05*rank('move')),speed:a.speed*(1+.08*rank('bullet')),fireCooldown:Math.round(PACE.fireCooldown*(1-.05*rank('reload')))};
+  }
   const colors = ['#3498db','#e74c3c','#2ecc71','#f1c40f','#9b59b6'];
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
   function direction(dx,dy) {
@@ -15,18 +42,18 @@
     const length = Math.hypot(dx,dy);
     return length > 0.0001 ? {x:dx/length,y:dy/length} : null;
   }
-  function playerBlocked(x,y) {
-    return x < PLAYER_RADIUS || y < PLAYER_RADIUS || x > MAP_WIDTH-PLAYER_RADIUS || y > MAP_HEIGHT-PLAYER_RADIUS ||
-      walls.some(w=>x+PLAYER_RADIUS>w.x && x-PLAYER_RADIUS<w.x+w.w && y+PLAYER_RADIUS>w.y && y-PLAYER_RADIUS<w.y+w.h);
+  function playerBlocked(x,y,radius=PLAYER_RADIUS) {
+    return x < radius || y < radius || x > MAP_WIDTH-radius || y > MAP_HEIGHT-radius ||
+      walls.some(w=>x+radius>w.x && x-radius<w.x+w.w && y+radius>w.y && y-radius<w.y+w.h);
   }
   function movePlayer(p,dx,dy) {
     // Substeps keep large deltas (e.g. a slow frame) from tunnelling through a wall.
-    const count = Math.max(1,Math.ceil(Math.hypot(dx,dy)/8));
+    const count = Math.max(1,Math.ceil(Math.hypot(dx,dy)/8)),radius=Math.max(PLAYER_RADIUS,p.radius||0);
     for(let i=0;i<count;i++){
-      const x=clamp(p.x+dx/count,PLAYER_RADIUS,MAP_WIDTH-PLAYER_RADIUS);
-      if(!playerBlocked(x,p.y))p.x=x;
-      const y=clamp(p.y+dy/count,PLAYER_RADIUS,MAP_HEIGHT-PLAYER_RADIUS);
-      if(!playerBlocked(p.x,y))p.y=y;
+      const x=clamp(p.x+dx/count,radius,MAP_WIDTH-radius);
+      if(!playerBlocked(x,p.y,radius))p.x=x;
+      const y=clamp(p.y+dy/count,radius,MAP_HEIGHT-radius);
+      if(!playerBlocked(p.x,y,radius))p.y=y;
     }
     return p;
   }
@@ -45,9 +72,9 @@
     }
     return p.bounces<=2;
   }
-  function shotDirections(dx,dy,count=1){
+  function shotDirections(dx,dy,count=1,spreadDegrees=35){
     const d=direction(dx,dy);if(!d)return [];
-    const a=Math.atan2(d.y,d.x),spread=35*Math.PI/180;
+    const a=Math.atan2(d.y,d.x),spread=spreadDegrees*Math.PI/180;
     return Array.from({length:count},(_,i)=>{const theta=count===1?a:a-spread/2+spread*i/(count-1);return {x:Math.cos(theta),y:Math.sin(theta)};});
   }
   // Interpolate the server's recent trajectory for the victim's estimated time.
@@ -63,5 +90,5 @@
   function spaced(name){return name.startsWith('    ')&&name.endsWith('    ');}
   function ex(name){return /^ex/i.test(name);}
   function abilities(name){return {damage:spaced(name)?18:ex(name)?7:10,radius:spaced(name)?10:5,speed:ex(name)?PACE.spreadBullet:PACE.bullet,spread:ex(name)?4:1,defense:/def/i.test(name)};}
-  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,PACE,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,shotDirections,historicalPoint,hiddenName,abilities};
+  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,PACE,UPGRADES,UPGRADE_CAP,XP_REWARDS,newProgress,xpNeeded,awardXP,spendPoint,statsFor,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,shotDirections,historicalPoint,hiddenName,abilities};
 });

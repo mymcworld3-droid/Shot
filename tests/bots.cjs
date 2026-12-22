@@ -19,7 +19,7 @@ async function until(pred,timeout=12000){
  assert(route.length>2,'wall bypass route');
  let prev=start;for(const point of route){assert(AI.clear(prev,point,true),'blocked route');prev=point;}
  assert(AI.clear(prev,goal,true),'goal reachable');
- const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'1'},stdio:'inherit'});
+ const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'1',SHOT_BOSS_ENABLED:'0'},stdio:'inherit'});
  let ws,browser;
  try{
   for(let i=0;i<60;i++){try{if((await fetch(BASE+'/healthz')).ok)break;}catch{}await delay(100);}
@@ -46,6 +46,7 @@ async function until(pred,timeout=12000){
   }
   const killed=messages.find(m=>m.type==='botDestroyed');assert(killed,'player can destroy an AI bot');
   assert.equal(killed.killerId,player.id);assert.equal(killed.botsDefeated,1);
+  const earned=await until(()=>messages.find(m=>m.type==='progressUpdate'));assert.equal(earned.xpGained,R.XP_REWARDS.bot);assert.equal(earned.progress.xp,50);
   assert.equal(messages.filter(m=>m.type==='playerHit'&&m.killerId===player.id).length,0,'NPC reward is separate from PvP');
   await until(()=>bots.some(b=>b.id!==first.id),AI.CONFIG.respawn+3500);
   assert.equal(bots.length,1,'replacement uses the same population cap');

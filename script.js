@@ -7,7 +7,7 @@ class Game {
     this.mini=$('minimap');this.miniCtx=this.mini.getContext('2d');
     this.menu=$('mainMenu');this.screen=$('gameScreen');this.start=$('startBtn');
     this.player=null;this.playerNetId=null;this.otherPlayers=new Map();this.bots=new Map();this.poses=new Map();this.projectiles=new Map();
-    this.killFeed=[];this.particles=[];this.keys=Object.create(null);this.selectedColor=R.colors[0];
+    this.progress=null;this.upgradeSeq=0;this.upgradePending=null;this.upgradeRows=new Map();this.toastUntil=0;this.killFeed=[];this.particles=[];this.keys=Object.create(null);this.selectedColor=R.colors[0];
     this.socket=null;this.joining=false;this.retry=1000;this.lastSend=0;this.lastShoot=0;this.seq=0;this.shotSeq=0;this.lastAck=0;this.sentPositions=new Map();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};this.netRtt=0;this.lastPing=0;this.projectileFrames=0;
     this.movePointer=null;this.stickOrigin=null;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
     this.size={w:0,h:0,dpr:1};this.camera={x:600,y:600,scale:1};this.lastFrame=performance.now();
@@ -44,7 +44,7 @@ class Game {
   upsertPlayer(p){
     if(p.id===this.playerNetId)return;
     const existing=this.otherPlayers.get(p.id);
-    if(existing){existing.targetX=p.x;existing.targetY=p.y;existing.directionX=p.directionX;existing.directionY=p.directionY;existing.hp=p.hp;existing.streak=p.streak;existing.botsDefeated=p.botsDefeated;}
+    if(existing){existing.targetX=p.x;existing.targetY=p.y;existing.directionX=p.directionX;existing.directionY=p.directionY;existing.hp=p.hp;existing.maxHp=p.maxHp;existing.level=p.level;existing.streak=p.streak;existing.botsDefeated=p.botsDefeated;}
     else this.otherPlayers.set(p.id,{...p,targetX:p.x,targetY:p.y});
   }
   handle(data){
@@ -53,12 +53,25 @@ class Game {
         const rtt=performance.now()-data.sent;if(rtt>=0&&rtt<5000)this.netRtt=this.netRtt?this.netRtt*.75+rtt*.25:rtt;this.serverRewind=R.clamp(Number(data.serverRewind)||0,0,180);break;
       }
       case 'joinAck':
-        this.shotProfile=data.shotProfile||R.abilities('');this.shotSeq=0;this.lastAck=0;this.sentPositions.clear();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};
+        this.shotProfile=data.shotProfile||R.statsFor('');this.progress=data.progress||null;this.upgradeSeq=0;this.upgradePending=null;this.shotSeq=0;this.lastAck=0;this.sentPositions.clear();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};
         this.joining=false;this.playerNetId=data.id;this.player={...data.player};
         this.otherPlayers.delete(data.id);this.lastSend=0;this.seq=0;this.lastShoot=0;this.killFeed=[];this.particles=[];
         this.resetInput();this.notice(null);this.menu.classList.add('hidden');this.screen.classList.remove('hidden');document.body.classList.add('in-battle');
         $('hudName').textContent=this.player.displayName;$('hudColor').style.backgroundColor=this.player.color;
         this.updateHud();break;
+      case 'progressUpdate':{
+        this.applyProgress(data.progress);
+        if(data.xpGained){this.toastUntil=performance.now()+2300;$('levelToast').textContent=data.levelsGained?'升級！ Lv. '+data.progress.level+'　+'+data.levelsGained+' 改裝點':'+'+data.xpGained+' XP';$('levelToast').hidden=false;}
+        this.updateHud();break;
+      }
+      case 'upgradeResult':{
+        if(!this.player)return;
+        if(this.upgradePending===data.requestId)this.upgradePending=null;
+        this.applyProgress(data.progress);this.player.hp=data.hp;
+        $('upgradeStatus').textContent=data.accepted?'改裝完成，已立即生效。':'目前無法提升此屬性。';
+        $('upgradeStatus').classList.toggle('success',data.accepted);
+        this.updateHud();break;
+      }
       case 'joinRejected': this.joining=false;this.setConnection(true,'已連線');this.start.querySelector('span:nth-child(2)').textContent='開始遊戲';this.notice(data.message);break;
       case 'currentPlayers':{
         const ids=new Set(data.players.map(p=>p.id));
@@ -71,16 +84,16 @@ class Game {
         for(const id of this.bots.keys())if(!ids.has(id)){this.bots.delete(id);this.poses.delete(id);}
         for(const b of data.bots){
           const p=this.bots.get(b.id);
-          if(p){p.targetX=b.x;p.targetY=b.y;p.directionX=b.directionX;p.directionY=b.directionY;p.hp=b.hp;p.charging=b.charging;p.chargeProgress=b.chargeProgress;}
+          if(p){p.targetX=b.x;p.targetY=b.y;p.directionX=b.directionX;p.directionY=b.directionY;p.hp=b.hp;p.maxHp=b.maxHp;p.boss=b.boss;p.enraged=b.enraged;p.charging=b.charging;p.chargeProgress=b.chargeProgress;}
           else this.bots.set(b.id,{...b,targetX:b.x,targetY:b.y});
         }
         break;
       }
       case 'botDestroyed':{
-        this.burst(data.x,data.y,'#ffb461',24);
+        this.burst(data.x,data.y,data.boss?'#f591ff':'#ffb461',data.boss?64:24);
         this.bots.delete(data.botId);this.poses.delete(data.botId);
         const killer=data.killerId===this.playerNetId?this.player:this.otherPlayers.get(data.killerId);
-        if(killer)killer.botsDefeated=data.botsDefeated;
+        if(killer){killer.botsDefeated=data.botsDefeated;killer.bossesDefeated=data.bossesDefeated;}
         this.killFeed.unshift({text:data.killerName+' 摧毀 '+data.displayName,time:Date.now()});
         this.updateHud();break;
       }
@@ -125,6 +138,7 @@ class Game {
     }
   }
   showMenu(message){
+    this.closeUpgrade(false);$('levelToast').hidden=true;this.upgradePending=null;
     this.screen.classList.add('hidden');this.menu.classList.remove('hidden');document.body.classList.remove('in-battle');this.resetInput();
     this.sentPositions.clear();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};
     for(const [id,p] of this.projectiles)if(p.pending)this.projectiles.delete(id);
@@ -136,7 +150,53 @@ class Game {
     this.keys=Object.create(null);this.mouse.active=false;
     this.releaseStick();
   }
+  applyProgress(progress){
+    if(!progress||!this.player)return;
+    this.progress=progress;this.shotProfile=progress.stats;
+    this.player.level=progress.level;this.player.maxHp=progress.stats.maxHp;
+  }
+  openUpgrade(){
+    if(!this.player)return;
+    this.resetInput();$('upgradeOverlay').hidden=false;this.screen.classList.add('mod-open');document.body.classList.add('mod-open');
+    $('upgradeBtn').setAttribute('aria-expanded','true');$('upgradeStatus').textContent='戰鬥持續進行，留意周遭。';$('upgradeStatus').classList.remove('success');
+    this.updateUpgradeUI();$('closeUpgrade').focus();
+  }
+  closeUpgrade(focus=true){
+    const wasOpen=!$('upgradeOverlay').hidden;
+    $('upgradeOverlay').hidden=true;this.screen.classList.remove('mod-open');document.body.classList.remove('mod-open');
+    $('upgradeBtn').setAttribute('aria-expanded','false');
+    if(wasOpen&&focus&&this.player)$('upgradeBtn').focus();
+  }
+  updateUpgradeUI(){
+    const p=this.progress;if(!p)return;
+    $('upgradePoints').textContent='可用 '+p.points+' 點';
+    const values={health:p.stats.maxHp+' HP',attack:p.stats.damage+' 傷害',move:p.stats.move.toFixed(2),bullet:p.stats.speed.toFixed(2),reload:p.stats.fireCooldown+' ms'};
+    for(const [key,row] of this.upgradeRows){
+      const rank=p.upgrades[key]||0;
+      row.value.textContent=values[key]+' · '+rank+'/'+R.UPGRADE_CAP;
+      row.button.disabled=!p.points||rank>=R.UPGRADE_CAP||this.upgradePending!==null;
+      row.button.textContent=rank>=R.UPGRADE_CAP?'已滿級':this.upgradePending!==null?'處理中':'＋ 1 點';
+    }
+  }
   bind(){
+    for(const u of R.UPGRADES){
+      const row=document.createElement('div');row.className='upgrade-row';
+      const detail=document.createElement('div'),name=document.createElement('strong'),desc=document.createElement('p'),value=document.createElement('span'),button=document.createElement('button');
+      name.textContent=u.name;desc.className='upgrade-description';desc.textContent=u.description;value.className='upgrade-value';
+      button.type='button';button.dataset.stat=u.key;button.setAttribute('aria-label','提升'+u.name);
+      detail.append(name,desc,value);row.append(detail,button);$('upgradeList').append(row);this.upgradeRows.set(u.key,{button,value});
+      button.addEventListener('click',()=>{
+        if(!this.player||this.upgradePending!==null||!this.progress?.points)return;
+        const requestId=++this.upgradeSeq;
+        if(this.send({type:'upgrade',stat:u.key,requestId})){
+          this.upgradePending=requestId;this.updateUpgradeUI();
+          setTimeout(()=>{if(this.upgradePending===requestId){this.upgradePending=null;this.updateUpgradeUI();$('upgradeStatus').textContent='連線延遲，請再試一次。';}},2500);
+        }
+      });
+    }
+    $('upgradeBtn').addEventListener('click',()=>this.openUpgrade());
+    $('closeUpgrade').addEventListener('click',()=>this.closeUpgrade());
+    $('upgradeOverlay').addEventListener('click',e=>{if(e.target===$('upgradeOverlay'))this.closeUpgrade();});
     // Disable double-tap enlargement on the play surface without blocking
     // normal input editing or intentional pinch zoom in the lobby.
     document.addEventListener('dblclick',e=>{
@@ -168,6 +228,7 @@ class Game {
     window.addEventListener('keydown',e=>{
       if(!this.player)return;
       const key=e.key.toLowerCase();
+      if(!$('upgradeOverlay').hidden){if(key==='escape')this.closeUpgrade();return;}
       if(['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright',' '].includes(key)){e.preventDefault();this.keys[key]=true;if(key===' '&&!e.repeat)this.shoot();}
       if(key==='escape')$('leaveBtn').click();
     });
@@ -177,7 +238,7 @@ class Game {
     // The original mobile control is a floating stick: start anywhere,
     // drag to move AND aim, and shoot once when that same finger is released.
     this.canvas.addEventListener('pointerdown',e=>{
-      if(!this.player||e.button!==0)return;
+      if(!this.player||!$('upgradeOverlay').hidden||e.button!==0)return;
       if(e.pointerType==='touch'){
         e.preventDefault();
         if(this.movePointer!==null)return;
@@ -213,11 +274,10 @@ class Game {
     if(!this.player||!this.stickOrigin)return;
     const dx=x-this.stickOrigin.x,dy=y-this.stickOrigin.y,len=Math.hypot(dx,dy);
     const dir=R.direction(dx,dy),radius=$('joystick').getBoundingClientRect().width*.33;
-    if(!dir||radius<=0){this.move={x:0,y:0,active:true};$('joystickKnob').style.transform='translate(-50%,-50%)';return;}
-    // The original stick reached full speed after twice its visible travel.
-    // Keep that response curve but retain the newly reduced speed cap.
-    const power=Math.min(1,len/(radius*2)),travel=Math.min(radius,len);
-    this.move={x:dir.x*power,y:dir.y*power,active:true};
+    if(!dir||len<2||radius<=0){this.move={x:0,y:0,active:true};$('joystickKnob').style.transform='translate(-50%,-50%)';return;}
+    // Any intentional drag sets full movement speed; distance only changes the visual knob.
+    const travel=Math.min(radius,len);
+    this.move={x:dir.x,y:dir.y,active:true};
     this.player.directionX=dir.x;this.player.directionY=dir.y;
     $('joystickKnob').style.transform='translate(calc(-50% + '+dir.x*travel+'px),calc(-50% + '+dir.y*travel+'px))';
   }
@@ -237,7 +297,7 @@ class Game {
   shoot(){
     if(!this.player||!this.playerNetId||this.socket?.readyState!==WebSocket.OPEN)return;
     const now=performance.now();
-    if(this.lastShoot&&now-this.lastShoot<R.PACE.fireCooldown+15)return;
+    if(this.lastShoot&&now-this.lastShoot<(this.shotProfile?.fireCooldown||R.PACE.fireCooldown)+15)return;
     const p=this.player,shotId=++this.shotSeq,profile=this.shotProfile||R.abilities('');
     this.lastShoot=now;
     // Predict the entire shot locally on release; the authoritative reply
@@ -302,7 +362,7 @@ class Game {
   loop(now){
     const dt=Math.min(3,Math.max(0,(now-this.lastFrame)/(1000/60)));this.lastFrame=now;
     if(this.player){
-      let x=0,y=0;const speed=R.PACE.move;
+      let x=0,y=0;const speed=this.shotProfile?.move||R.PACE.move;
       if(this.move.active){x=this.move.x;y=this.move.y;}
       else{x=(this.keys.d||this.keys.arrowright?1:0)-(this.keys.a||this.keys.arrowleft?1:0);y=(this.keys.s||this.keys.arrowdown?1:0)-(this.keys.w||this.keys.arrowup?1:0);const d=R.direction(x,y);if(d){x=d.x;y=d.y;}}
       R.movePlayer(this.player,x*speed*dt,y*speed*dt);this.correctPosition(dt);this.sendPosition(now);
@@ -325,8 +385,18 @@ class Game {
   }
   updateHud(){
     const count=this.otherPlayers.size+(this.player?1:0);
-    $('menuCount').textContent=count;$('onlineCount').textContent=count;$('botCount').textContent=this.bots.size;
-    if(this.player){const hp=Math.max(0,this.player.hp);$('healthNumber').textContent=hp+' / 10';$('healthFill').style.width=hp*10+'%';$('healthFill').parentElement.setAttribute('aria-valuenow',String(hp));$('streakCount').textContent=this.player.streak||0;$('botKillCount').textContent=this.player.botsDefeated||0;}
+    $('menuCount').textContent=count;$('onlineCount').textContent=count;$('botCount').textContent=[...this.bots.values()].filter(b=>!b.boss).length;
+    if(this.player){
+      const hp=Math.max(0,this.player.hp),max=this.player.maxHp||10;
+      $('healthNumber').textContent=hp+' / '+max;$('healthFill').style.width=(hp/max*100)+'%';$('healthFill').parentElement.setAttribute('aria-valuenow',String(hp));$('healthFill').parentElement.setAttribute('aria-valuemax',String(max));
+      $('streakCount').textContent=this.player.streak||0;$('botKillCount').textContent=this.player.botsDefeated||0;
+      const p=this.progress;
+      if(p){$('levelLabel').textContent='Lv. '+p.level;$('xpLabel').textContent=p.xp+' / '+p.xpNeeded+' XP';$('xpFill').style.width=(p.xp/p.xpNeeded*100)+'%';$('xpFill').parentElement.setAttribute('aria-valuenow',String(p.xp));$('xpFill').parentElement.setAttribute('aria-valuemax',String(p.xpNeeded));$('pointBadge').textContent=p.points+' 點';$('upgradeBtn').classList.toggle('has-points',p.points>0);this.updateUpgradeUI();}
+    }
+    const boss=[...this.bots.values()].find(b=>b.boss);
+    $('bossPanel').hidden=!boss;
+    if(boss){$('bossHp').textContent=boss.hp+' / '+boss.maxHp;$('bossPhase').textContent=boss.enraged?'暴走':'BOSS';$('bossPanel').classList.toggle('enraged',!!boss.enraged);$('bossFill').style.width=(boss.hp/boss.maxHp*100)+'%';$('bossFill').parentElement.setAttribute('aria-valuenow',String(boss.hp));$('bossFill').parentElement.setAttribute('aria-valuemax',String(boss.maxHp));}
+    if(performance.now()>this.toastUntil)$('levelToast').hidden=true;
     const recent=this.killFeed.filter(m=>Date.now()-m.time<6500).slice(0,4);this.killFeed=recent;
     const feed=$('killFeed'),signature=recent.map(m=>m.text).join('|');
     if(signature!==this.feedSignature){this.feedSignature=signature;feed.replaceChildren(...recent.map(m=>{const text=document.createElement('div');text.className='kill-message';text.textContent=m.text;return text;}));}
@@ -341,7 +411,7 @@ class Game {
     ctx.fillStyle='#0a1420';ctx.fillRect(0,0,this.mini.width,this.mini.height);
     ctx.fillStyle='#34495e';for(const w of R.walls)ctx.fillRect(w.x*s,w.y*s,w.w*s,w.h*s);
     for(const p of this.otherPlayers.values()){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x*s,p.y*s,3,0,Math.PI*2);ctx.fill();}
-    for(const b of this.bots.values()){ctx.fillStyle='#ffac55';const x=b.x*s,y=b.y*s;ctx.beginPath();ctx.moveTo(x,y-3.5);ctx.lineTo(x+3.5,y);ctx.lineTo(x,y+3.5);ctx.lineTo(x-3.5,y);ctx.closePath();ctx.fill();}
+    for(const b of this.bots.values()){ctx.fillStyle=b.boss?'#ed6cff':'#ffac55';const x=b.x*s,y=b.y*s,r=b.boss?5.8:3.5;ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r,y);ctx.lineTo(x,y+r);ctx.lineTo(x-r,y);ctx.closePath();ctx.fill();}
     if(this.player){ctx.fillStyle='#e6fbff';ctx.beginPath();ctx.arc(this.player.x*s,this.player.y*s,4,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#65e7ef';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(this.player.x*s,this.player.y*s,6,0,Math.PI*2);ctx.stroke();}
   }
   render(){
@@ -414,9 +484,17 @@ class Game {
     ctx.restore();
   }
   drawPlayer(ctx,p,self){
-    const isBot=p.kind==='bot',scale=isBot?.72:1;
+    const isBot=p.kind==='bot',boss=!!p.boss,scale=boss?1.75:isBot?.72:1;
     const pose=this.poses.get(p.id)||{yaw:Math.atan2(p.directionY,p.directionX),cycle:0,motion:0};
     ctx.save();ctx.translate(p.x,p.y);ctx.scale(scale,scale);
+    if(boss){
+      ctx.save();ctx.strokeStyle=p.enraged?'#ff659baa':'#d77bff99';ctx.lineWidth=1.8;ctx.setLineDash([5,5]);ctx.beginPath();ctx.arc(0,0,37,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.restore();
+      if(p.charging){
+        const angle=Math.atan2(p.directionY,p.directionX),half=(p.enraged?36:24)*Math.PI/180;
+        ctx.fillStyle='rgba(230,97,255,.16)';ctx.strokeStyle='rgba(255,130,202,.6)';ctx.lineWidth=1.2;
+        ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,103,angle-half,angle+half);ctx.closePath();ctx.fill();ctx.stroke();
+      }
+    }
     if(isBot&&p.charging){
       ctx.save();ctx.rotate(Math.atan2(p.directionY,p.directionX));
       ctx.strokeStyle='rgba(255,169,78,.45)';ctx.setLineDash([5,6]);ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(20,0);ctx.lineTo(65,0);ctx.stroke();ctx.setLineDash([]);
@@ -431,15 +509,16 @@ class Game {
     ctx.beginPath();ctx.moveTo(18,0);ctx.lineTo(12,13);ctx.lineTo(-12,15);ctx.lineTo(-18,0);ctx.lineTo(-12,-15);ctx.lineTo(12,-13);ctx.closePath();ctx.fill();ctx.stroke();
     ctx.fillStyle=p.color;for(const y of [-10,10]){ctx.fillRect(-12,y-2,6,4);ctx.fillRect(7,y-2,6,4);}
     ctx.restore();ctx.rotate(Math.atan2(p.directionY,p.directionX));
+    if(boss){ctx.fillStyle='#1c2036';ctx.strokeStyle='#c392d3';ctx.lineWidth=2;for(const y of [-13,7]){ctx.fillRect(7,y,22,6);ctx.strokeRect(7,y,22,6);ctx.fillStyle=p.enraged?'#ff668b':'#d77bff';ctx.fillRect(25,y+1,4,4);ctx.fillStyle='#1c2036';}}
     ctx.fillStyle='#0b1925';ctx.strokeStyle='#879dab';ctx.lineWidth=2;ctx.fillRect(5,-5,25,10);ctx.strokeRect(5,-5,25,10);
     ctx.fillStyle=p.color;ctx.fillRect(25,-3,5,6);
     const g=ctx.createRadialGradient(-6,-7,2,0,0,15);g.addColorStop(0,'#e9f9ff');g.addColorStop(.24,p.color);g.addColorStop(.78,p.color);g.addColorStop(1,'#172a3a');
     ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,15,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#d4e7f0b0';ctx.lineWidth=1.6;ctx.stroke();
     ctx.fillStyle='#102330';ctx.beginPath();ctx.arc(0,0,7.5,0,Math.PI*2);ctx.fill();ctx.strokeStyle=p.color;ctx.lineWidth=1.5;ctx.stroke();
     ctx.fillStyle=isBot&&p.charging?'#fff4bc':'#dff9ff';ctx.fillRect(2,-2,16,4);ctx.restore();
-    const y=p.y-36*scale,barW=isBot?28:44;
-    ctx.textAlign='center';ctx.font=(isBot?'600 10px':'600 12px')+' sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#07131c';ctx.strokeText(p.displayName,p.x,y-5);ctx.fillStyle=isBot?'#ffc582':'#f2f8ff';ctx.fillText(p.displayName,p.x,y-5);
-    ctx.fillStyle='#091721';ctx.fillRect(p.x-barW/2,y,barW,4);ctx.fillStyle=isBot?'#ffac55':p.hp>4?'#6befac':'#ff896f';ctx.fillRect(p.x-barW/2,y,barW*Math.max(0,p.hp)/(p.maxHp||10),4);
+    const y=p.y-36*scale,barW=boss?86:isBot?28:44;
+    ctx.textAlign='center';ctx.font=(isBot?'600 10px':'600 12px')+' sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#07131c';const title=isBot?p.displayName:'Lv.'+(p.level||1)+' '+p.displayName;ctx.strokeText(title,p.x,y-5);ctx.fillStyle=boss?'#f3b4ff':isBot?'#ffc582':'#f2f8ff';ctx.fillText(title,p.x,y-5);
+    ctx.fillStyle='#091721';ctx.fillRect(p.x-barW/2,y,barW,4);ctx.fillStyle=boss?'#e77dff':isBot?'#ffac55':p.hp>(p.maxHp||10)*.4?'#6befac':'#ff896f';ctx.fillRect(p.x-barW/2,y,barW*Math.max(0,p.hp)/(p.maxHp||10),4);
   }
   drawProjectile(ctx,p){
     ctx.save();ctx.translate(p.offsetX||0,p.offsetY||0);const color=p.color||'#ffae6b',length=14+p.speed*1.8;ctx.lineCap='round';ctx.strokeStyle=color;ctx.globalAlpha=.45;ctx.lineWidth=p.radius*1.3;ctx.beginPath();ctx.moveTo(p.x-p.directionX*length,p.y-p.directionY*length);ctx.lineTo(p.x,p.y);ctx.stroke();ctx.globalAlpha=1;ctx.fillStyle=color;ctx.shadowColor=color;ctx.shadowBlur=12;ctx.beginPath();ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='#f9ffff';ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,p.radius*.42),0,Math.PI*2);ctx.fill();ctx.restore();
