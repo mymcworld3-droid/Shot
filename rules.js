@@ -128,6 +128,6 @@
   function hiddenName(name){return String(name||'').replace(/def/gi,'').trim()||'玩家';}
   function spaced(name){return name.startsWith('    ')&&name.endsWith('    ');}
   function ex(name){return /^ex/i.test(name);}
-  function abilities(name){return {damage:spaced(name)?18:ex(name)?7:10,radius:spaced(name)?10:5,speed:ex(name)?PACE.spreadBullet:PACE.bullet,spread:ex(name)?4:1,defense:/def/i.test(name)};}
+  function abilities(name){return {damage:spaced(name)?18:ex(name)?7:5,radius:spaced(name)?10:5,speed:ex(name)?PACE.spreadBullet:PACE.bullet,spread:ex(name)?4:1,defense:/def/i.test(name)};}
   return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,PACE,UPGRADES,UPGRADE_CAP,BRANCH_LEVEL,BRANCHES,branchFor,chooseBranch,activeBranchKey,XP_REWARDS,newProgress,xpNeeded,xpAtLevel,totalXP,awardXP,loseXPOnDeath,spendPoint,statsFor,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,shotDirections,historicalPoint,hiddenName,abilities};
 });

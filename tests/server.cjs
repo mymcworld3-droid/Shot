@@ -56,11 +56,14 @@ function route(start,target){
   a.send({type:'shoot',directionX:1,directionY:0});
   a.send({type:'shoot',directionX:1,directionY:0});
   const firstShot=await until(()=>a.messages.find(m=>m.type==='projectileCreated'&&m.projectile.playerId===a.player.id));
-  assert.equal(firstShot.projectile.speed,R.PACE.bullet);
+  assert.equal(firstShot.projectile.speed,R.PACE.bullet);assert.equal(firstShot.projectile.damage,5);
   await delay(80);
   assert.equal(a.messages.filter(m=>m.type==='projectileCreated'&&m.projectile.playerId===a.player.id).length,1,'server shot cooldown');
-  await until(()=>b.messages.find(m=>m.type==='hpUpdate'&&m.playerId===b.player.id&&m.hp===5));
-  await delay(R.PACE.fireCooldown+30);a.send({type:'shoot',directionX:1,directionY:0});
+  // Defense halves incoming 5 damage (rounded up to 3): four shots.
+  for(const hp of [7,4,1]){
+    await until(()=>b.messages.find(m=>m.type==='hpUpdate'&&m.playerId===b.player.id&&m.hp===hp));
+    await delay(R.PACE.fireCooldown+30);a.send({type:'shoot',directionX:1,directionY:0});
+  }
   const hit=await until(()=>a.messages.find(m=>m.type==='playerHit'&&m.playerId===b.player.id));
   assert.equal(hit.killerId,a.player.id);assert.equal(hit.streak,1);assert.equal(hit.victimName,'Beta');
   const earned=await until(()=>a.messages.find(m=>m.type==='progressUpdate'));assert.equal(earned.xpGained,R.XP_REWARDS.player);assert.equal(earned.progress.xp,80);

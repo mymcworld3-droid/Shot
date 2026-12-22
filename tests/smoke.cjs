@@ -14,7 +14,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   for(let i=0;i<60;i++){try{if((await fetch(BASE+'/healthz')).ok)break;}catch{}await delay(100);}
   assert.equal((await fetch(BASE+'/server.js')).status,404);
   assert.equal((await fetch(BASE+'/assets/arena-cover.webp')).headers.get('content-type'),'image/webp');
-  assert.equal(R.abilities('exA').spread,4);assert.equal(R.abilities('    a    ').damage,18);assert.equal(R.abilities('defA').defense,true);
+  assert.equal(R.abilities('Normal').damage,5);assert.equal(R.abilities('exA').spread,4);assert.equal(R.abilities('    a    ').damage,18);assert.equal(R.abilities('defA').defense,true);
   const p={x:800,y:850};R.movePlayer(p,300,0);assert(p.x<850);
   const proj={x:R.MAP_WIDTH-2,y:900,directionX:1,directionY:0,speed:10,bounces:0};R.stepProjectile(proj);assert.equal(proj.directionX,-1);
   browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox']});

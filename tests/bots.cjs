@@ -37,13 +37,18 @@ async function until(pred,timeout=12000){
   // Independently forged NPC destruction must be ignored.
   ws.send(JSON.stringify({type:'botDestroyed',botId:first.id,killerId:player.id}));
   await delay(90);assert(bots.some(b=>b.id===first.id));
-  // Stand still and target the bot once it has approached. Its lower damage gives ample time to react.
-  const deathDeadline=Date.now()+12000;
-  while(!messages.some(m=>m.type==='botDestroyed')&&Date.now()<deathDeadline){
-    const b=bots.find(b=>b.id===first.id);
-    if(b&&AI.clear(player,b)){const d=R.direction(b.x-player.x,b.y-player.y);if(d)ws.send(JSON.stringify({type:'shoot',directionX:d.x,directionY:d.y}));}
-    await delay(180);
-  }
+  // All four profiles have a 5 HP pool. A single ordinary 5-damage shot
+  // through a clear firing lane must kill the full-health hunter.
+  assert(AI.PROFILES.every(c=>c.hp===5));assert.equal(R.statsFor('Normal',R.newProgress()).damage,5);
+  assert.equal(AI.BOSS.hp,64);
+  const stationary=await until(()=>{const b=bots.find(b=>b.id===first.id);return b&&b.behavior==='hold'&&AI.clear(player,b)?b:null;});
+  assert.equal(stationary.hp,5);
+  const aim=R.direction(stationary.x-player.x,stationary.y-player.y);
+  ws.send(JSON.stringify({type:'shoot',directionX:aim.x,directionY:aim.y}));
+  const single=await until(()=>messages.find(m=>m.type==='projectileCreated'&&m.projectile.playerId===player.id));
+  assert.equal(single.projectile.damage,5);
+  await until(()=>messages.some(m=>m.type==='botDestroyed'&&m.botId===first.id));
+  assert.equal(messages.filter(m=>m.type==='projectileCreated'&&m.projectile.playerId===player.id).length,1);
   const killed=messages.find(m=>m.type==='botDestroyed');assert(killed,'player can destroy an AI bot');
   assert.equal(killed.killerId,player.id);assert.equal(killed.botsDefeated,1);
   const earned=await until(()=>messages.find(m=>m.type==='progressUpdate'));assert.equal(earned.xpGained,R.XP_REWARDS.bot);assert.equal(earned.progress.xp,50);
@@ -87,6 +92,6 @@ async function until(pred,timeout=12000){
   await page.setViewportSize({width:844,height:390});await delay(120);
   await page.screenshot({path:join(tmpdir(),'shot-spider-bot-landscape.png')});
   assert.deepEqual(errors,[]);
-  console.log('PASS AI route, spawn, approach, telegraph, fire, server-side destruction, separate count, respawn, clear on empty arena, death bounty claim, responsive bot HUD');
+  console.log('PASS AI route, spawn, approach, telegraph, fire, ordinary 5-damage one-shot destruction, separate count, respawn, clear on empty arena, death bounty claim, responsive bot HUD');
  }finally{if(ws)ws.close();if(browser)await browser.close();server.kill();}
 })().catch(e=>{console.error(e);process.exitCode=1});
