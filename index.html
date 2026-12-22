@@ -31,7 +31,7 @@
           <button id="startBtn" class="start-button" type="submit" disabled><span class="start-art" aria-hidden="true"></span><span>開始遊戲</span><span aria-hidden="true">→</span></button>
         </form>
         <div class="connection" id="connection-status" role="status"><i></i><span>正在連線…</span></div>
-        <div class="controls-guide"><h3>操作方式</h3><p class="desktop-guide"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 移動 · 滑鼠瞄準並點擊射擊</p><p class="touch-guide">拖曳單搖桿移動 · 點擊戰場任意方向射擊</p><p>子彈遇牆會反彈，運用地形取勝。</p></div>
+        <div class="controls-guide"><h3>操作方式</h3><p class="desktop-guide"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 移動 · 滑鼠瞄準並點擊射擊</p><p class="touch-guide">任意位置按住拖曳，移動並瞄準 · 放開發射</p><p>子彈遇牆會反彈，運用地形取勝。</p></div>
       </section>
     </div>
   </main>
@@ -45,7 +45,7 @@
       <button type="button" id="leaveBtn" class="leave-button">← 返回大廳</button>
     </header>
     <aside class="battle-right"><div class="minimap-panel hud-panel"><span>戰場雷達</span><canvas id="minimap" width="150" height="150" aria-label="戰場小地圖"></canvas></div><div id="killFeed" class="kill-feed" aria-live="polite"></div></aside>
-    <div class="battle-hint desktop-hint">WASD 移動 · 點擊射擊</div><div class="battle-hint touch-hint">點擊戰場射擊</div>
+    <div class="battle-hint desktop-hint">WASD 移動 · 點擊射擊</div><div class="battle-hint touch-hint">拖曳移動・放開射擊</div>
     <div id="joystick" class="joystick" aria-label="移動搖桿"><div class="stick-ring" aria-hidden="true"></div><div id="joystickKnob" class="joystick-knob" aria-hidden="true"></div><span>移動</span></div>
   </section>
   <script src="/rules.js"></script>
