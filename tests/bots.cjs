@@ -51,6 +51,29 @@ async function until(pred,timeout=12000){
   await until(()=>bots.some(b=>b.id!==first.id),AI.CONFIG.respawn+3500);
   assert.equal(bots.length,1,'replacement uses the same population cap');
   ws.send(JSON.stringify({type:'playerLeave'}));await until(()=>bots.length===0);
+  // A real NPC kill transfers half the victim's accumulated XP to its bounty;
+  // the bounty survives an empty arena and is claimable on the next defeat.
+  let mark=messages.length;
+  ws.send(JSON.stringify({type:'playerJoin',displayName:'Solo'}));
+  const vulnerable=(await until(()=>messages.slice(mark).find(m=>m.type==='joinAck'))).player;
+  const death=await until(()=>messages.slice(mark).find(m=>m.type==='deathProgress'&&m.playerId===vulnerable.id),60000);
+  assert.deepEqual([death.beforeXP,death.xpLost,death.remainingXP,death.progress.totalXP],[50,25,25,25]);
+  const killedBy=await until(()=>messages.slice(mark).find(m=>m.type==='playerHit'&&m.playerId===vulnerable.id));
+  assert.equal(killedBy.killerType,'bot');assert.equal(killedBy.xpLost,25);
+  await until(()=>bots.length===0);
+  mark=messages.length;
+  ws.send(JSON.stringify({type:'playerJoin',displayName:'    def    '}));
+  const avenger=(await until(()=>messages.slice(mark).find(m=>m.type==='joinAck'))).player;
+  const bounty=await until(()=>bots.find(b=>b.bountyXP===25));
+  const claimDeadline=Date.now()+15000;
+  while(!messages.slice(mark).some(m=>m.type==='botDestroyed')&&Date.now()<claimDeadline){
+    const b=bots.find(b=>b.id===bounty.id);
+    if(b&&AI.clear(avenger,b)){const d=R.direction(b.x-avenger.x,b.y-avenger.y);if(d)ws.send(JSON.stringify({type:'shoot',directionX:d.x,directionY:d.y}));}
+    await delay(180);
+  }
+  const claim=await until(()=>messages.slice(mark).find(m=>m.type==='progressUpdate'&&m.transferredXP===25));
+  assert.deepEqual([claim.xpGained,claim.baseXP,claim.progress.totalXP,claim.progress.level],[75,50,100,2]);
+  ws.send(JSON.stringify({type:'playerLeave'}));await until(()=>bots.length===0);
   ws.close();ws=null;
   browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox']});
   const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
@@ -64,6 +87,6 @@ async function until(pred,timeout=12000){
   await page.setViewportSize({width:844,height:390});await delay(120);
   await page.screenshot({path:join(tmpdir(),'shot-spider-bot-landscape.png')});
   assert.deepEqual(errors,[]);
-  console.log('PASS AI route, spawn, approach, telegraph, fire, server-side destruction, separate count, respawn, clear on empty arena, responsive bot HUD');
+  console.log('PASS AI route, spawn, approach, telegraph, fire, server-side destruction, separate count, respawn, clear on empty arena, death bounty claim, responsive bot HUD');
  }finally{if(ws)ws.close();if(browser)await browser.close();server.kill();}
 })().catch(e=>{console.error(e);process.exitCode=1});

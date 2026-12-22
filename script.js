@@ -4,13 +4,14 @@ const $=id=>document.getElementById(id);
 // Viewer-relative colors never depend on the selected hull color.
 const OWN_SHOT={body:'#43d7ff',core:'#edfdff',edge:'#c5f8ff',trail:'#58cfff'};
 const ENEMY_SHOT={body:'#ff6249',core:'#fff0cf',edge:'#ffc473',trail:'#ff754e'};
+const BOT_SHOT={body:'#c879ff',core:'#f8e4ff',edge:'#e4afff',trail:'#b568ff'};
 class Game {
   constructor(){
     this.canvas=$('gameCanvas');this.ctx=this.canvas.getContext('2d');
     this.mini=$('minimap');this.miniCtx=this.mini.getContext('2d');
     this.menu=$('mainMenu');this.screen=$('gameScreen');this.start=$('startBtn');
     this.player=null;this.playerNetId=null;this.otherPlayers=new Map();this.bots=new Map();this.poses=new Map();this.projectiles=new Map();
-    this.progress=null;this.branchSeq=0;this.branchPending=null;this.branchOpen=false;this.branchButtons=new Map();this.upgradeSeq=0;this.upgradePending=null;this.upgradeRows=new Map();this.toastUntil=0;this.killFeed=[];this.particles=[];this.keys=Object.create(null);this.selectedColor=R.colors[0];
+    this.progress=null;this.lastDeath=null;this.branchSeq=0;this.branchPending=null;this.branchOpen=false;this.branchButtons=new Map();this.upgradeSeq=0;this.upgradePending=null;this.upgradeRows=new Map();this.toastUntil=0;this.killFeed=[];this.particles=[];this.keys=Object.create(null);this.selectedColor=R.colors[0];
     this.socket=null;this.joining=false;this.retry=1000;this.lastSend=0;this.lastShoot=0;this.seq=0;this.shotSeq=0;this.lastAck=0;this.sentPositions=new Map();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};this.netRtt=0;this.lastPing=0;this.projectileFrames=0;
     this.movePointer=null;this.stickOrigin=null;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
     this.size={w:0,h:0,dpr:1};this.camera={x:R.MAP_WIDTH/2,y:R.MAP_HEIGHT/2,scale:1};this.lastFrame=performance.now();
@@ -56,7 +57,7 @@ class Game {
         const rtt=performance.now()-data.sent;if(rtt>=0&&rtt<5000)this.netRtt=this.netRtt?this.netRtt*.75+rtt*.25:rtt;this.serverRewind=R.clamp(Number(data.serverRewind)||0,0,180);break;
       }
       case 'joinAck':
-        this.shotProfile=data.shotProfile||R.statsFor('');this.progress=data.progress||null;this.branchSeq=0;this.branchPending=null;this.branchOpen=false;this.setBranchStatus('');this.upgradeSeq=0;this.upgradePending=null;this.shotSeq=0;this.lastAck=0;this.sentPositions.clear();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};
+        this.shotProfile=data.shotProfile||R.statsFor('');this.progress=data.progress||null;this.lastDeath=null;this.branchSeq=0;this.branchPending=null;this.branchOpen=false;this.setBranchStatus('');this.upgradeSeq=0;this.upgradePending=null;this.shotSeq=0;this.lastAck=0;this.sentPositions.clear();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};
         this.joining=false;this.playerNetId=data.id;this.player={...data.player};
         this.otherPlayers.delete(data.id);this.lastSend=0;this.seq=0;this.lastShoot=0;this.killFeed=[];this.particles=[];
         this.resetInput();this.notice(null);this.menu.classList.add('hidden');this.screen.classList.remove('hidden');document.body.classList.add('in-battle');
@@ -64,9 +65,15 @@ class Game {
         this.updateHud();break;
       case 'progressUpdate':{
         const unlocked=(this.progress?.level||1)<R.BRANCH_LEVEL&&data.progress.level>=R.BRANCH_LEVEL;
-        this.applyProgress(data.progress);
-        if(data.xpGained){this.toastUntil=performance.now()+2300;$('levelToast').textContent=data.levelsGained?'升級！ Lv. '+data.progress.level+'　+'+data.levelsGained+' 改裝點':'+'+data.xpGained+' XP';$('levelToast').hidden=false;}
-        if(unlocked){this.setBranchStatus('');this.toastUntil=performance.now()+3500;$('levelToast').textContent='Lv. '+data.progress.level+'！已解鎖專精';$('levelToast').hidden=false;}
+        this.applyProgress(data.progress);if(this.player&&Number.isFinite(data.hp))this.player.hp=data.hp;
+        const transfer=data.transferredXP?' · 奪取 '+data.transferredXP+' XP':'';
+        if(data.xpGained){this.toastUntil=performance.now()+2700;$('levelToast').textContent=data.levelsGained?'升級！ Lv. '+data.progress.level+'　+'+data.levelsGained+' 改裝點'+transfer:'+'+data.xpGained+' XP'+(data.transferredXP?'（奪取 '+data.transferredXP+'）':'');$('levelToast').hidden=false;}
+        if(unlocked){this.setBranchStatus('');this.toastUntil=performance.now()+3500;$('levelToast').textContent='Lv. '+data.progress.level+'！'+(data.progress.branch?'專精已恢復':'已解鎖專精')+transfer;$('levelToast').hidden=false;}
+        this.updateHud();break;
+      }
+      case 'deathProgress':{
+        if(data.playerId!==this.playerNetId||!this.player)return;
+        this.lastDeath=data;this.applyProgress(data.progress);
         this.updateHud();break;
       }
       case 'branchResult':{
@@ -100,7 +107,7 @@ class Game {
         for(const id of this.bots.keys())if(!ids.has(id)){this.bots.delete(id);this.poses.delete(id);}
         for(const b of data.bots){
           const p=this.bots.get(b.id);
-          if(p){p.targetX=b.x;p.targetY=b.y;p.directionX=b.directionX;p.directionY=b.directionY;p.hp=b.hp;p.maxHp=b.maxHp;p.boss=b.boss;p.archetype=b.archetype;p.behavior=b.behavior;p.enraged=b.enraged;p.charging=b.charging;p.chargeProgress=b.chargeProgress;}
+          if(p){p.targetX=b.x;p.targetY=b.y;p.directionX=b.directionX;p.directionY=b.directionY;p.hp=b.hp;p.maxHp=b.maxHp;p.boss=b.boss;p.archetype=b.archetype;p.behavior=b.behavior;p.bountyXP=b.bountyXP||0;p.enraged=b.enraged;p.charging=b.charging;p.chargeProgress=b.chargeProgress;}
           else this.bots.set(b.id,{...b,targetX:b.x,targetY:b.y});
         }
         break;
@@ -131,7 +138,7 @@ class Game {
       }
       case 'projectileDestroyed':{
         const p=this.projectiles.get(data.projectileId);
-        if(p)this.burst(p.x,p.y,this.isOwnProjectile(p)?OWN_SHOT.body:ENEMY_SHOT.body,7);this.projectiles.delete(data.projectileId);break;
+        if(p)this.burst(p.x,p.y,this.projectileLook(p).body,7);this.projectiles.delete(data.projectileId);break;
       }
       case 'hpUpdate':{
         const p=data.playerId===this.playerNetId?this.player:this.otherPlayers.get(data.playerId);
@@ -143,11 +150,15 @@ class Game {
         if(victim)this.burst(victim.x,victim.y,victim.color,20);
         const killer=data.killerId===this.playerNetId?this.player:this.otherPlayers.get(data.killerId);
         if(killer&&data.killerType!=='bot')killer.streak=data.streak;
-        this.killFeed.unshift({text:data.killerName+' 擊敗 '+data.victimName,time:Date.now()});
+        this.killFeed.unshift({text:data.killerName+' 擊敗 '+data.victimName+(data.xpLost?' · 奪取 '+data.xpLost+' XP':''),time:Date.now()});
         this.poses.delete(data.playerId);
         if(data.playerId===this.playerNetId){
+          const death=this.lastDeath;
           this.player=null;this.playerNetId=null;this.joining=false;
-          this.showMenu('被 '+data.killerName+' 擊敗了！再挑戰一次吧。');
+          const loss=death?' · 失去 '+death.xpLost+' XP · 剩餘 '+death.remainingXP+' XP（Lv. '+death.progress.level+'）':'';
+          const revoked=death?.revokedUpgrades?.length?' · 收回 '+death.revokedUpgrades.length+' 項改裝等級':'';
+          const dormant=death?.branchDormant?' · 專精暫停至 Lv.5':'';
+          this.showMenu('被 '+data.killerName+' 擊敗了！'+loss+revoked+dormant);
         }else this.otherPlayers.delete(data.playerId);
         this.updateHud();break;
       }
@@ -449,7 +460,7 @@ class Game {
       $('healthNumber').textContent=hp+' / '+max;$('healthFill').style.width=(hp/max*100)+'%';$('healthFill').parentElement.setAttribute('aria-valuenow',String(hp));$('healthFill').parentElement.setAttribute('aria-valuemax',String(max));
       $('streakCount').textContent=this.player.streak||0;$('botKillCount').textContent=this.player.botsDefeated||0;
       const p=this.progress;
-      if(p){$('levelLabel').textContent='Lv. '+p.level;$('xpLabel').textContent=p.xp+' / '+p.xpNeeded+' XP';$('xpFill').style.width=(p.xp/p.xpNeeded*100)+'%';$('xpFill').parentElement.setAttribute('aria-valuenow',String(p.xp));$('xpFill').parentElement.setAttribute('aria-valuemax',String(p.xpNeeded));this.updateUpgradeUI();}
+      if(p){$('levelLabel').textContent='Lv. '+p.level;$('xpLabel').textContent=p.xp+' / '+p.xpNeeded+' XP';$('totalXpLabel').textContent='總 '+(p.totalXP??R.totalXP(p));$('totalXpLabel').title='總經驗 '+(p.totalXP??R.totalXP(p))+' XP';$('xpFill').style.width=(p.xp/p.xpNeeded*100)+'%';$('xpFill').parentElement.setAttribute('aria-valuenow',String(p.xp));$('xpFill').parentElement.setAttribute('aria-valuemax',String(p.xpNeeded));this.updateUpgradeUI();}
     }
     this.updateBranchUI();
     const boss=[...this.bots.values()].find(b=>b.boss);
@@ -602,15 +613,16 @@ class Game {
     ctx.fillStyle='#102330';ctx.beginPath();ctx.arc(0,0,7.5,0,Math.PI*2);ctx.fill();ctx.strokeStyle=branch?.accent||p.color;ctx.lineWidth=1.5;ctx.stroke();
     ctx.fillStyle=isBot&&p.charging?'#fff4bc':'#dff9ff';ctx.fillRect(2,-2,16,4);ctx.restore();
     const y=p.y-36*scale,barW=boss?86:isBot?28:44;
-    ctx.textAlign='center';ctx.font=(isBot?'600 10px':'600 12px')+' sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#07131c';const title=isBot?p.displayName:'Lv.'+(p.level||1)+' '+p.displayName+(branch?' · '+branch.short:'');ctx.strokeText(title,p.x,y-5);ctx.fillStyle=boss?'#f3b4ff':isBot?p.color:'#f2f8ff';ctx.fillText(title,p.x,y-5);
+    ctx.textAlign='center';ctx.font=(isBot?'600 10px':'600 12px')+' sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#07131c';const title=isBot?p.displayName+(p.bountyXP?' · +'+p.bountyXP+' XP':''):'Lv.'+(p.level||1)+' '+p.displayName+(branch?' · '+branch.short:'');ctx.strokeText(title,p.x,y-5);ctx.fillStyle=boss?'#f3b4ff':isBot?p.color:'#f2f8ff';ctx.fillText(title,p.x,y-5);
     ctx.fillStyle='#091721';ctx.fillRect(p.x-barW/2,y,barW,4);ctx.fillStyle=boss?'#e77dff':isBot?p.color:p.hp>(p.maxHp||10)*.4?'#6befac':'#ff896f';ctx.fillRect(p.x-barW/2,y,barW*Math.max(0,p.hp)/(p.maxHp||10),4);
   }
   isOwnProjectile(p){return !!this.playerNetId&&p.playerId===this.playerNetId;}
+  projectileLook(p){return this.isOwnProjectile(p)?OWN_SHOT:p.source==='bot'?BOT_SHOT:ENEMY_SHOT;}
   drawProjectile(ctx,p){
-    const own=this.isOwnProjectile(p),look=own?OWN_SHOT:ENEMY_SHOT,r=p.radius;
+    const own=this.isOwnProjectile(p),look=this.projectileLook(p),r=p.radius;
     const length=14+p.speed*1.8;
     ctx.save();ctx.translate(p.x+(p.offsetX||0),p.y+(p.offsetY||0));ctx.rotate(Math.atan2(p.directionY,p.directionX));
-    // A cyan soft trail for friendly fire; a distinctive warm pointed trail for danger.
+    // Cyan for self, orange-red for rival players, violet for NPCs.
     ctx.lineCap='round';ctx.strokeStyle=look.trail;ctx.globalAlpha=own?.48:.65;ctx.lineWidth=r*(own?1.25:1.5);
     ctx.beginPath();ctx.moveTo(-length,0);ctx.lineTo(0,0);ctx.stroke();
     ctx.globalAlpha=1;

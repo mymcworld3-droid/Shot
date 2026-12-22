@@ -187,5 +187,5 @@ function updateBot(bot,players,now,fire){
     }
   }
 }
-function publicBot(b,now=Date.now()){return {id:b.id,displayName:b.name,kind:'bot',boss:!!b.boss,archetype:b.archetype,behavior:b.behavior,enraged:isEnraged(b),x:b.x,y:b.y,directionX:b.directionX,directionY:b.directionY,hp:b.hp,maxHp:b.maxHp,color:b.color,charging:b.chargeUntil>now,chargeProgress:b.chargeUntil>now?1-(b.chargeUntil-now)/profile(b).windup:0};}
+function publicBot(b,now=Date.now()){return {id:b.id,displayName:b.name,kind:'bot',boss:!!b.boss,archetype:b.archetype,behavior:b.behavior,bountyXP:b.bountyXP||0,enraged:isEnraged(b),x:b.x,y:b.y,directionX:b.directionX,directionY:b.directionY,hp:b.hp,maxHp:b.maxHp,color:b.color,charging:b.chargeUntil>now,chargeProgress:b.chargeUntil>now?1-(b.chargeUntil-now)/profile(b).windup:0};}
 module.exports={CONFIG,PROFILES,BOSS,profile,isEnraged,clear,plan,spawnBot,updateBot,publicBot};
