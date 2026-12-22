@@ -26,7 +26,7 @@ function route(start,target){
  throw Error('No path to test point');
 }
 (async()=>{
- const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT},stdio:'inherit'});
+ const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0'},stdio:'inherit'});
  const clients=[];
  try{
   await delay(350);

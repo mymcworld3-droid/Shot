@@ -6,7 +6,8 @@
     "start": "node server.js",
     "test:server": "node tests/server.cjs",
     "test:ui": "node tests/smoke.cjs",
-    "test": "npm run test:server && npm run test:ui"
+    "test:bots": "node tests/bots.cjs",
+    "test": "npm run test:server && npm run test:ui && npm run test:bots"
   },
   "dependencies": {
     "express": "^4.18.2",

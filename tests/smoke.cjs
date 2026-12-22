@@ -8,7 +8,7 @@ const R=require('../rules');
 const PORT=Number(process.env.TEST_PORT||5178),BASE='http://127.0.0.1:'+PORT;
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
- const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT},stdio:'inherit'});
+ const server=spawn(process.execPath,['server.js'],{cwd:join(__dirname,'..'),env:{...process.env,PORT,SHOT_BOT_COUNT:'0'},stdio:'inherit'});
  let browser;const sockets=[];
  try{
   for(let i=0;i<60;i++){try{if((await fetch(BASE+'/healthz')).ok)break;}catch{}await delay(100);}
@@ -34,13 +34,23 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   await mobile.setViewportSize({width:390,height:844});await mobile.locator('#mainMenu').evaluate(el=>el.scrollTop=0);
   await desktop.screenshot({path:join(tmpdir(),'shot-menu-desktop.png')});
   await mobile.screenshot({path:join(tmpdir(),'shot-menu-mobile.png')});
-  await desktop.fill('#playerIdInput','Alpha');await mobile.fill('#playerIdInput','Beta');
+  await desktop.fill('#playerIdInput','defAlpha');await mobile.fill('#playerIdInput','defBeta');
   await mobile.locator('[data-color="#e74c3c"]').click();
   await Promise.all([desktop.click('#startBtn'),mobile.click('#startBtn')]);
   await Promise.all([desktop.waitForSelector('#gameScreen:not(.hidden)'),mobile.waitForSelector('#gameScreen:not(.hidden)')]);
   await desktop.waitForFunction(()=>game.otherPlayers.size===1);
   await mobile.waitForFunction(()=>game.otherPlayers.size===1);
   assert.equal(await mobile.evaluate(()=>game.player.color),'#e74c3c');
+  // Isolate forged hits from all legitimate combat.
+  const aid=await desktop.evaluate(()=>game.playerNetId);
+  const bid=await mobile.evaluate(()=>game.playerNetId);
+  const rogue=new WebSocket(BASE.replace('http','ws'));sockets.push(rogue);await new Promise(r=>rogue.once('open',r));
+  rogue.send(JSON.stringify({type:'playerHit',playerId:aid,killerId:bid}));
+  rogue.send(JSON.stringify({type:'playerDamaged',victimId:aid,shooterId:bid}));
+  await delay(200);
+  assert.deepEqual(await desktop.evaluate(()=>[game.playerNetId,game.player.hp]),[aid,10],'spoofed hit ignored');
+  assert.deepEqual(await mobile.evaluate(()=>[game.playerNetId,game.player.hp]),[bid,10],'spoofed damage ignored');
+
   for(const size of [{width:390,height:844},{width:844,height:390},{width:320,height:568}]){
     await mobile.setViewportSize(size);
     await mobile.waitForFunction(()=>Math.abs(game.size.w-innerWidth)<1);
@@ -54,7 +64,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   const key=await desktop.evaluate(()=>{const p=game.player;return [['d',30,0],['a',-30,0],['w',0,-30],['s',0,30]].find(k=>!ShotRules.playerBlocked(p.x+k[1],p.y+k[2]))[0]});
   await desktop.keyboard.down(key);await delay(180);await desktop.keyboard.up(key);
   await desktop.waitForFunction(s=>Math.hypot(game.player.x-s.x,game.player.y-s.y)>10,start);
-  const aid=await desktop.evaluate(()=>game.playerNetId);
+  assert(await desktop.evaluate(()=>game.poses.get(game.playerNetId).cycle>0),'distance-based spider gait');
   await mobile.waitForFunction(({aid,start})=>Math.hypot(game.otherPlayers.get(aid).x-start.x,game.otherPlayers.get(aid).y-start.y)>5,{aid,start});
   await desktop.mouse.click(850,450);
   await mobile.waitForFunction(id=>[...game.projectiles.values()].some(p=>p.playerId===id),aid);
@@ -71,17 +81,11 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   assert(await mobile.evaluate(b=>Math.hypot(game.player.x-b.x,game.player.y-b.y)>4,before),'joystick movement');
   assert(await mobile.evaluate(()=>!game.move.active),'joystick release');
-  const bid=await mobile.evaluate(()=>game.playerNetId);
   await desktop.waitForFunction(id=>[...game.projectiles.values()].some(p=>p.playerId===id),bid);
   await desktop.screenshot({path:join(tmpdir(),'shot-battle-desktop.png')});
   await mobile.screenshot({path:join(tmpdir(),'shot-battle-mobile.png')});
   await mobile.setViewportSize({width:844,height:390});await delay(100);
   await mobile.screenshot({path:join(tmpdir(),'shot-battle-landscape.png')});
-  // An unauthenticated WebSocket cannot damage or move other players.
-  const rogue=new WebSocket(BASE.replace('http','ws'));sockets.push(rogue);await new Promise(r=>rogue.once('open',r));
-  rogue.send(JSON.stringify({type:'playerHit',playerId:aid,killerId:bid}));
-  rogue.send(JSON.stringify({type:'playerDamaged',victimId:aid,shooterId:bid}));
-  await delay(150);assert(await desktop.evaluate(()=>!!game.player),'spoofed hit ignored');
   await mobile.click('#leaveBtn');await mobile.waitForSelector('#mainMenu:not(.hidden)');await desktop.waitForFunction(()=>game.otherPlayers.size===0);
   await mobile.click('#startBtn');await mobile.waitForSelector('#gameScreen:not(.hidden)');await desktop.waitForFunction(()=>game.otherPlayers.size===1);
   assert.deepEqual(errors,[]);console.log('PASS layout 5 sizes, desktop movement/fire, simultaneous touch aim/move, multiplayer sync, leave/rejoin, spoof rejection, shared rules');

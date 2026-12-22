@@ -27,3 +27,7 @@ button,input{font:inherit}button{cursor:pointer;color:inherit;border:1px solid v
 @media(pointer:coarse),(any-pointer:coarse){.touch-guide{display:block}.desktop-guide{display:none}.joystick{display:block}.battle-hint{display:none}}
 @media(max-width:350px){#mainMenu{padding:12px}.hero{min-height:210px;padding:13px}.hero-online{padding:5px;font-size:.68rem}.hero h1{font-size:2.35rem}.color-picker{gap:9px}.color-option{width:43px;height:43px}.battle-hud{gap:6px;left:8px;right:8px}.leave-button{font-size:.75rem;padding:8px}.health-panel{width:calc(100% - 100px)}.minimap-panel{width:84px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+/* Compact indicators: keep opponent counts separate from human players. */
+.hud-stats{flex-wrap:wrap;gap:5px 13px}.hud-stats .enemy-stat,.hud-stats .enemy-stat b{color:#ffc582}.minimap-panel>span:after{content:" · ◆ 機器";color:#ffac55;font-size:.65em;letter-spacing:0}
+@media(max-width:760px){.hud-stats{gap:4px 9px;font-size:.68rem}.minimap-panel>span:after{content:""}}

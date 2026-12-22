@@ -6,7 +6,7 @@ class Game {
     this.canvas=$('gameCanvas');this.ctx=this.canvas.getContext('2d');
     this.mini=$('minimap');this.miniCtx=this.mini.getContext('2d');
     this.menu=$('mainMenu');this.screen=$('gameScreen');this.start=$('startBtn');
-    this.player=null;this.playerNetId=null;this.otherPlayers=new Map();this.projectiles=new Map();
+    this.player=null;this.playerNetId=null;this.otherPlayers=new Map();this.bots=new Map();this.poses=new Map();this.projectiles=new Map();
     this.killFeed=[];this.particles=[];this.keys=Object.create(null);this.selectedColor=R.colors[0];
     this.socket=null;this.joining=false;this.retry=1000;this.lastSend=0;this.lastShoot=0;this.seq=0;
     this.touchAim=false;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
@@ -34,7 +34,7 @@ class Game {
     socket.onclose=()=>{
       if(this.socket!==socket)return;
       const wasPlaying=!!this.player||this.joining;
-      this.joining=false;this.player=null;this.playerNetId=null;this.otherPlayers.clear();this.projectiles.clear();
+      this.joining=false;this.player=null;this.playerNetId=null;this.otherPlayers.clear();this.bots.clear();this.poses.clear();this.projectiles.clear();
       this.showMenu(wasPlaying?'連線中斷，重新連線後即可再次進場。':null);
       this.setConnection(false,'連線中斷 · 自動重連中');
       setTimeout(()=>{if(this.socket===socket)this.connect();},this.retry);
@@ -44,7 +44,7 @@ class Game {
   upsertPlayer(p){
     if(p.id===this.playerNetId)return;
     const existing=this.otherPlayers.get(p.id);
-    if(existing){existing.targetX=p.x;existing.targetY=p.y;existing.directionX=p.directionX;existing.directionY=p.directionY;existing.hp=p.hp;existing.streak=p.streak;}
+    if(existing){existing.targetX=p.x;existing.targetY=p.y;existing.directionX=p.directionX;existing.directionY=p.directionY;existing.hp=p.hp;existing.streak=p.streak;existing.botsDefeated=p.botsDefeated;}
     else this.otherPlayers.set(p.id,{...p,targetX:p.x,targetY:p.y});
   }
   handle(data){
@@ -62,11 +62,29 @@ class Game {
         for(const p of data.players)this.upsertPlayer(p);
         this.updateHud();break;
       }
+      case 'botsUpdate':{
+        const ids=new Set(data.bots.map(b=>b.id));
+        for(const id of this.bots.keys())if(!ids.has(id)){this.bots.delete(id);this.poses.delete(id);}
+        for(const b of data.bots){
+          const p=this.bots.get(b.id);
+          if(p){p.targetX=b.x;p.targetY=b.y;p.directionX=b.directionX;p.directionY=b.directionY;p.hp=b.hp;p.charging=b.charging;p.chargeProgress=b.chargeProgress;}
+          else this.bots.set(b.id,{...b,targetX:b.x,targetY:b.y});
+        }
+        break;
+      }
+      case 'botDestroyed':{
+        this.burst(data.x,data.y,'#ffb461',24);
+        this.bots.delete(data.botId);this.poses.delete(data.botId);
+        const killer=data.killerId===this.playerNetId?this.player:this.otherPlayers.get(data.killerId);
+        if(killer)killer.botsDefeated=data.botsDefeated;
+        this.killFeed.unshift({text:data.killerName+' 摧毀 '+data.displayName,time:Date.now()});
+        this.updateHud();break;
+      }
       case 'playerJoined':this.upsertPlayer(data.player);this.updateHud();break;
       case 'playerUpdate':this.upsertPlayer(data.player);break;
       case 'positionAck':
         if(this.player&&data.seq===this.seq&&Math.hypot(this.player.x-data.x,this.player.y-data.y)>28){this.player.x=data.x;this.player.y=data.y;}break;
-      case 'playerLeft':this.otherPlayers.delete(data.playerId);this.updateHud();break;
+      case 'playerLeft':this.otherPlayers.delete(data.playerId);this.poses.delete(data.playerId);this.updateHud();break;
       case 'projectileCreated':this.projectiles.set(data.projectile.id,{...data.projectile});break;
       case 'projectilesUpdate':{
         const ids=new Set(data.projectiles.map(p=>p.id));
@@ -87,8 +105,9 @@ class Game {
         const victim=data.playerId===this.playerNetId?this.player:this.otherPlayers.get(data.playerId);
         if(victim)this.burst(victim.x,victim.y,victim.color,20);
         const killer=data.killerId===this.playerNetId?this.player:this.otherPlayers.get(data.killerId);
-        if(killer)killer.streak=data.streak;
+        if(killer&&data.killerType!=='bot')killer.streak=data.streak;
         this.killFeed.unshift({text:data.killerName+' 擊敗 '+data.victimName,time:Date.now()});
+        this.poses.delete(data.playerId);
         if(data.playerId===this.playerNetId){
           this.player=null;this.playerNetId=null;this.joining=false;
           this.showMenu('被 '+data.killerName+' 擊敗了！再挑戰一次吧。');
@@ -120,7 +139,7 @@ class Game {
       this.selectedColor=button.dataset.color;
     });
     $('leaveBtn').addEventListener('click',()=>{
-      this.send({type:'playerLeave'});this.player=null;this.playerNetId=null;this.joining=false;this.showMenu(null);
+      this.send({type:'playerLeave'});this.poses.delete(this.playerNetId);this.player=null;this.playerNetId=null;this.joining=false;this.showMenu(null);
     });
     window.addEventListener('keydown',e=>{
       if(!this.player)return;
@@ -197,7 +216,8 @@ class Game {
       else{x=(this.keys.d||this.keys.arrowright?1:0)-(this.keys.a||this.keys.arrowleft?1:0);y=(this.keys.s||this.keys.arrowdown?1:0)-(this.keys.w||this.keys.arrowup?1:0);const d=R.direction(x,y);if(d){x=d.x;y=d.y;}}
       R.movePlayer(this.player,x*speed*dt,y*speed*dt);this.sendPosition(now);
     }
-    for(const p of this.otherPlayers.values()){const alpha=1-Math.pow(.72,dt);if(Math.hypot(p.targetX-p.x,p.targetY-p.y)>160){p.x=p.targetX;p.y=p.targetY;}else{p.x+=(p.targetX-p.x)*alpha;p.y+=(p.targetY-p.y)*alpha;}}
+    for(const p of [...this.otherPlayers.values(),...this.bots.values()]){const alpha=1-Math.pow(.72,dt);if(Math.hypot(p.targetX-p.x,p.targetY-p.y)>160){p.x=p.targetX;p.y=p.targetY;}else{p.x+=(p.targetX-p.x)*alpha;p.y+=(p.targetY-p.y)*alpha;}}
+    for(const p of [...this.otherPlayers.values(),...this.bots.values(),...(this.player?[this.player]:[])])this.updatePose(p,dt);
     for(const [id,p] of this.projectiles)if(!R.stepProjectile(p,dt))this.projectiles.delete(id);
     this.particles=this.particles.filter(p=>p.life>0);for(const p of this.particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;}
     if(!this.lastHud||now-this.lastHud>150){this.lastHud=now;this.updateHud();if(this.player)this.drawMinimap();}
@@ -205,8 +225,8 @@ class Game {
   }
   updateHud(){
     const count=this.otherPlayers.size+(this.player?1:0);
-    $('menuCount').textContent=count;$('onlineCount').textContent=count;
-    if(this.player){const hp=Math.max(0,this.player.hp);$('healthNumber').textContent=hp+' / 10';$('healthFill').style.width=hp*10+'%';$('healthFill').parentElement.setAttribute('aria-valuenow',String(hp));$('streakCount').textContent=this.player.streak||0;}
+    $('menuCount').textContent=count;$('onlineCount').textContent=count;$('botCount').textContent=this.bots.size;
+    if(this.player){const hp=Math.max(0,this.player.hp);$('healthNumber').textContent=hp+' / 10';$('healthFill').style.width=hp*10+'%';$('healthFill').parentElement.setAttribute('aria-valuenow',String(hp));$('streakCount').textContent=this.player.streak||0;$('botKillCount').textContent=this.player.botsDefeated||0;}
     const recent=this.killFeed.filter(m=>Date.now()-m.time<6500).slice(0,4);this.killFeed=recent;
     const feed=$('killFeed'),signature=recent.map(m=>m.text).join('|');
     if(signature!==this.feedSignature){this.feedSignature=signature;feed.replaceChildren(...recent.map(m=>{const text=document.createElement('div');text.className='kill-message';text.textContent=m.text;return text;}));}
@@ -221,6 +241,7 @@ class Game {
     ctx.fillStyle='#0a1420';ctx.fillRect(0,0,this.mini.width,this.mini.height);
     ctx.fillStyle='#34495e';for(const w of R.walls)ctx.fillRect(w.x*s,w.y*s,w.w*s,w.h*s);
     for(const p of this.otherPlayers.values()){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x*s,p.y*s,3,0,Math.PI*2);ctx.fill();}
+    for(const b of this.bots.values()){ctx.fillStyle='#ffac55';const x=b.x*s,y=b.y*s;ctx.beginPath();ctx.moveTo(x,y-3.5);ctx.lineTo(x+3.5,y);ctx.lineTo(x,y+3.5);ctx.lineTo(x-3.5,y);ctx.closePath();ctx.fill();}
     if(this.player){ctx.fillStyle='#e6fbff';ctx.beginPath();ctx.arc(this.player.x*s,this.player.y*s,4,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#65e7ef';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(this.player.x*s,this.player.y*s,6,0,Math.PI*2);ctx.stroke();}
   }
   render(){
@@ -235,6 +256,7 @@ class Game {
     for(let y=0;y<=R.MAP_HEIGHT;y+=50){ctx.moveTo(0,y);ctx.lineTo(R.MAP_WIDTH,y);}ctx.stroke();
     ctx.strokeStyle='#6ab6cb';ctx.lineWidth=4;ctx.strokeRect(0,0,R.MAP_WIDTH,R.MAP_HEIGHT);
     for(const wall of R.walls)this.drawWall(ctx,wall);
+    for(const b of this.bots.values())this.drawPlayer(ctx,b,false);
     for(const p of this.otherPlayers.values())this.drawPlayer(ctx,p,false);
     if(this.player)this.drawPlayer(ctx,this.player,true);
     for(const p of this.projectiles.values())this.drawProjectile(ctx,p);
@@ -252,17 +274,72 @@ class Game {
     ctx.fillStyle='#ffb65b';for(const x of [w.x+6,w.x+w.w-9])for(const y of [w.y+6,w.y+w.h-9])ctx.fillRect(x,y,3,3);
     ctx.strokeStyle='#16253688';ctx.lineWidth=1;for(let y=w.y+32;y<w.y+w.h-15;y+=32){ctx.beginPath();ctx.moveTo(w.x+5,y);ctx.lineTo(w.x+w.w-5,y);ctx.stroke();}
   }
+  updatePose(p,dt){
+    let pose=this.poses.get(p.id);
+    if(!pose){pose={x:p.x,y:p.y,yaw:Math.atan2(p.directionY,p.directionX),cycle:0,motion:0};this.poses.set(p.id,pose);return;}
+    const dx=p.x-pose.x,dy=p.y-pose.y,dist=Math.hypot(dx,dy);
+    pose.x=p.x;pose.y=p.y;
+    if(dist>100){pose.motion=0;pose.cycle=0;return;}
+    const moving=dist>.07;
+    const target=moving?Math.atan2(dy,dx):pose.yaw;
+    const angle=Math.atan2(Math.sin(target-pose.yaw),Math.cos(target-pose.yaw));
+    pose.yaw+=angle*(1-Math.pow(.72,dt));
+    pose.motion+=(Number(moving)-pose.motion)*(1-Math.pow(.68,dt));
+    // A full gait cycle is determined by actual distance travelled, not aiming or FPS.
+    if(moving)pose.cycle=(pose.cycle+dist/(p.kind==='bot'?30:40))%1;
+  }
+  drawSpiderLegs(ctx,pose,color){
+    ctx.save();ctx.rotate(pose.yaw);
+    for(const front of [-1,1])for(const side of [-1,1]){
+      // Diagonal pairs alternate between a planted stance and an elevated swing.
+      const cycle=(pose.cycle+(front===side?0:.5))%1;
+      const swing=cycle>.62,progress=swing?(cycle-.62)/.38:cycle/.62;
+      const stride=(swing?-12+24*progress:12-24*progress)*pose.motion;
+      const lift=swing?Math.sin(progress*Math.PI)*7*pose.motion:0;
+      const hx=front*10,hy=side*11,kx=front*19+stride*.45,ky=side*(22+lift*.25);
+      const fx=front*27+stride,fy=side*(29-lift*.25);
+      ctx.lineCap='round';ctx.lineJoin='round';
+      ctx.strokeStyle='#061019a0';ctx.lineWidth=8;ctx.beginPath();ctx.moveTo(hx+2,hy+3);ctx.lineTo(kx+2,ky+3);ctx.lineTo(fx+2,fy+3);ctx.stroke();
+      // Raised metallic femur and narrow articulated tibia.
+      ctx.strokeStyle='#101d2c';ctx.lineWidth=9;ctx.beginPath();ctx.moveTo(hx,hy);ctx.lineTo(kx,ky);ctx.stroke();
+      ctx.strokeStyle='#758c9d';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(hx,hy);ctx.lineTo(kx,ky);ctx.stroke();
+      ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(hx,hy);ctx.lineTo(kx,ky);ctx.stroke();
+      ctx.strokeStyle='#06101c';ctx.lineWidth=7;ctx.beginPath();ctx.moveTo(kx,ky);ctx.lineTo(fx,fy);ctx.stroke();
+      ctx.strokeStyle='#4a6478';ctx.lineWidth=3.4;ctx.beginPath();ctx.moveTo(kx,ky);ctx.lineTo(fx,fy);ctx.stroke();
+      ctx.fillStyle='#101e2d';ctx.beginPath();ctx.arc(kx,ky,4.5,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#a0b5c3';ctx.lineWidth=1.3;ctx.stroke();ctx.fillStyle=color;ctx.beginPath();ctx.arc(kx,ky,1.8,0,Math.PI*2);ctx.fill();
+      // Two-pronged pointed toe, with a bright tip on the lifted foot.
+      ctx.fillStyle=lift>2?'#b5e5ee':'#516b7c';ctx.strokeStyle='#0a1623';ctx.lineWidth=1.4;
+      ctx.beginPath();ctx.moveTo(fx-front*3,fy-side*2);ctx.lineTo(fx+front*6,fy+side*4);ctx.lineTo(fx-front*2,fy+side*2);ctx.lineTo(fx-front*6,fy+side*5);ctx.closePath();ctx.fill();ctx.stroke();
+    }
+    ctx.restore();
+  }
   drawPlayer(ctx,p,self){
-    ctx.save();ctx.translate(p.x,p.y);
-    if(self){ctx.strokeStyle='#9cf5fbad';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,26,0,Math.PI*2);ctx.stroke();}
-    const angle=Math.atan2(p.directionY,p.directionX);ctx.rotate(angle);
-    ctx.fillStyle='#071320';ctx.fillRect(-14,-21,26,8);ctx.fillRect(-14,13,26,8);
-    ctx.fillStyle='#0c1722';ctx.strokeStyle='#869ba8';ctx.lineWidth=2;ctx.fillRect(4,-6,29,12);ctx.strokeRect(4,-6,29,12);
-    const g=ctx.createRadialGradient(-7,-8,2,0,0,20);g.addColorStop(0,'#e7f4ff');g.addColorStop(.25,p.color);g.addColorStop(.9,p.color);g.addColorStop(1,'#18283b');
-    ctx.fillStyle='#07121b';ctx.beginPath();ctx.arc(2,3,21,0,Math.PI*2);ctx.fill();ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,19,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#c0daec88';ctx.lineWidth=1.5;ctx.stroke();
-    ctx.fillStyle='#10293a';ctx.beginPath();ctx.arc(0,0,9,0,Math.PI*2);ctx.fill();ctx.strokeStyle=p.color;ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#fff';ctx.fillRect(6,-2,16,4);ctx.restore();
-    ctx.textAlign='center';ctx.font='600 12px sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#07131c';ctx.strokeText(p.displayName,p.x,p.y-33);ctx.fillStyle='#f2f8ff';ctx.fillText(p.displayName,p.x,p.y-33);
-    ctx.fillStyle='#091721';ctx.fillRect(p.x-22,p.y-27,44,5);ctx.fillStyle=p.hp>4?'#6befac':'#ff896f';ctx.fillRect(p.x-22,p.y-27,44*Math.max(0,p.hp)/10,5);
+    const isBot=p.kind==='bot',scale=isBot?.72:1;
+    const pose=this.poses.get(p.id)||{yaw:Math.atan2(p.directionY,p.directionX),cycle:0,motion:0};
+    ctx.save();ctx.translate(p.x,p.y);ctx.scale(scale,scale);
+    if(isBot&&p.charging){
+      ctx.save();ctx.rotate(Math.atan2(p.directionY,p.directionX));
+      ctx.strokeStyle='rgba(255,169,78,.45)';ctx.setLineDash([5,6]);ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(20,0);ctx.lineTo(65,0);ctx.stroke();ctx.setLineDash([]);
+      ctx.restore();
+      ctx.strokeStyle='#ffc278';ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(0,0,35,-Math.PI/2,-Math.PI/2+Math.PI*2*R.clamp(p.chargeProgress||0,.05,1));ctx.stroke();
+    }
+    ctx.fillStyle='#06121c66';ctx.beginPath();ctx.ellipse(2,4,29,22,0,0,Math.PI*2);ctx.fill();
+    if(self){ctx.strokeStyle='#9cf5fb70';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(0,0,20,0,Math.PI*2);ctx.stroke();}
+    this.drawSpiderLegs(ctx,pose,p.color);
+    // Chassis follows locomotion; turret itself can rotate independently to aim.
+    ctx.save();ctx.rotate(pose.yaw);ctx.fillStyle='#101e2c';ctx.strokeStyle='#657e92';ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(18,0);ctx.lineTo(12,13);ctx.lineTo(-12,15);ctx.lineTo(-18,0);ctx.lineTo(-12,-15);ctx.lineTo(12,-13);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle=p.color;for(const y of [-10,10]){ctx.fillRect(-12,y-2,6,4);ctx.fillRect(7,y-2,6,4);}
+    ctx.restore();ctx.rotate(Math.atan2(p.directionY,p.directionX));
+    ctx.fillStyle='#0b1925';ctx.strokeStyle='#879dab';ctx.lineWidth=2;ctx.fillRect(5,-5,25,10);ctx.strokeRect(5,-5,25,10);
+    ctx.fillStyle=p.color;ctx.fillRect(25,-3,5,6);
+    const g=ctx.createRadialGradient(-6,-7,2,0,0,15);g.addColorStop(0,'#e9f9ff');g.addColorStop(.24,p.color);g.addColorStop(.78,p.color);g.addColorStop(1,'#172a3a');
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,15,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#d4e7f0b0';ctx.lineWidth=1.6;ctx.stroke();
+    ctx.fillStyle='#102330';ctx.beginPath();ctx.arc(0,0,7.5,0,Math.PI*2);ctx.fill();ctx.strokeStyle=p.color;ctx.lineWidth=1.5;ctx.stroke();
+    ctx.fillStyle=isBot&&p.charging?'#fff4bc':'#dff9ff';ctx.fillRect(2,-2,16,4);ctx.restore();
+    const y=p.y-36*scale,barW=isBot?28:44;
+    ctx.textAlign='center';ctx.font=(isBot?'600 10px':'600 12px')+' sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#07131c';ctx.strokeText(p.displayName,p.x,y-5);ctx.fillStyle=isBot?'#ffc582':'#f2f8ff';ctx.fillText(p.displayName,p.x,y-5);
+    ctx.fillStyle='#091721';ctx.fillRect(p.x-barW/2,y,barW,4);ctx.fillStyle=isBot?'#ffac55':p.hp>4?'#6befac':'#ff896f';ctx.fillRect(p.x-barW/2,y,barW*Math.max(0,p.hp)/(p.maxHp||10),4);
   }
   drawProjectile(ctx,p){
     ctx.save();const color=p.color||'#ffae6b',length=14+p.speed*1.8;ctx.lineCap='round';ctx.strokeStyle=color;ctx.globalAlpha=.45;ctx.lineWidth=p.radius*1.3;ctx.beginPath();ctx.moveTo(p.x-p.directionX*length,p.y-p.directionY*length);ctx.lineTo(p.x,p.y);ctx.stroke();ctx.globalAlpha=1;ctx.fillStyle=color;ctx.shadowColor=color;ctx.shadowBlur=12;ctx.beginPath();ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='#f9ffff';ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,p.radius*.42),0,Math.PI*2);ctx.fill();ctx.restore();
