@@ -45,9 +45,23 @@
     }
     return p.bounces<=2;
   }
+  function shotDirections(dx,dy,count=1){
+    const d=direction(dx,dy);if(!d)return [];
+    const a=Math.atan2(d.y,d.x),spread=35*Math.PI/180;
+    return Array.from({length:count},(_,i)=>{const theta=count===1?a:a-spread/2+spread*i/(count-1);return {x:Math.cos(theta),y:Math.sin(theta)};});
+  }
+  // Interpolate the server's recent trajectory for the victim's estimated time.
+  function historicalPoint(history,time){
+    if(!history.length||time<history[0].at)return null;
+    for(let i=1;i<history.length;i++){
+      const b=history[i],a=history[i-1];
+      if(time<=b.at){const f=clamp((time-a.at)/Math.max(1,b.at-a.at),0,1);return {x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f};}
+    }
+    return history.at(-1);
+  }
   function hiddenName(name){return String(name||'').replace(/def/gi,'').trim()||'玩家';}
   function spaced(name){return name.startsWith('    ')&&name.endsWith('    ');}
   function ex(name){return /^ex/i.test(name);}
   function abilities(name){return {damage:spaced(name)?18:ex(name)?7:10,radius:spaced(name)?10:5,speed:ex(name)?PACE.spreadBullet:PACE.bullet,spread:ex(name)?4:1,defense:/def/i.test(name)};}
-  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,PACE,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,hiddenName,abilities};
+  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,PACE,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,shotDirections,historicalPoint,hiddenName,abilities};
 });

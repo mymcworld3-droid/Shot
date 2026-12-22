@@ -8,7 +8,7 @@ class Game {
     this.menu=$('mainMenu');this.screen=$('gameScreen');this.start=$('startBtn');
     this.player=null;this.playerNetId=null;this.otherPlayers=new Map();this.bots=new Map();this.poses=new Map();this.projectiles=new Map();
     this.killFeed=[];this.particles=[];this.keys=Object.create(null);this.selectedColor=R.colors[0];
-    this.socket=null;this.joining=false;this.retry=1000;this.lastSend=0;this.lastShoot=0;this.seq=0;
+    this.socket=null;this.joining=false;this.retry=1000;this.lastSend=0;this.lastShoot=0;this.seq=0;this.shotSeq=0;this.lastAck=0;this.sentPositions=new Map();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};this.netRtt=0;this.lastPing=0;this.projectileFrames=0;
     this.movePointer=null;this.stickOrigin=null;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
     this.size={w:0,h:0,dpr:1};this.camera={x:600,y:600,scale:1};this.lastFrame=performance.now();
     this.resize();window.addEventListener('resize',()=>this.resize());
@@ -49,7 +49,11 @@ class Game {
   }
   handle(data){
     switch(data.type){
+      case 'netPong':{
+        const rtt=performance.now()-data.sent;if(rtt>=0&&rtt<5000)this.netRtt=this.netRtt?this.netRtt*.75+rtt*.25:rtt;this.serverRewind=R.clamp(Number(data.serverRewind)||0,0,180);break;
+      }
       case 'joinAck':
+        this.shotProfile=data.shotProfile||R.abilities('');this.shotSeq=0;this.lastAck=0;this.sentPositions.clear();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};
         this.joining=false;this.playerNetId=data.id;this.player={...data.player};
         this.otherPlayers.delete(data.id);this.lastSend=0;this.seq=0;this.lastShoot=0;this.killFeed=[];this.particles=[];
         this.resetInput();this.notice(null);this.menu.classList.add('hidden');this.screen.classList.remove('hidden');document.body.classList.add('in-battle');
@@ -83,13 +87,17 @@ class Game {
       case 'playerJoined':this.upsertPlayer(data.player);this.updateHud();break;
       case 'playerUpdate':this.upsertPlayer(data.player);break;
       case 'positionAck':
-        if(this.player&&data.seq===this.seq&&Math.hypot(this.player.x-data.x,this.player.y-data.y)>28){this.player.x=data.x;this.player.y=data.y;}break;
+        this.reconcilePosition(data);break;
       case 'playerLeft':this.otherPlayers.delete(data.playerId);this.poses.delete(data.playerId);this.updateHud();break;
-      case 'projectileCreated':this.projectiles.set(data.projectile.id,{...data.projectile});break;
+      case 'projectileCreated':this.syncProjectile(data.projectile);break;
+      case 'shotRejected':{
+        for(const [id,p] of this.projectiles)if(p.pending&&p.shotId===data.shotId)this.projectiles.delete(id);
+        break;
+      }
       case 'projectilesUpdate':{
         const ids=new Set(data.projectiles.map(p=>p.id));
-        for(const id of this.projectiles.keys())if(!ids.has(id))this.projectiles.delete(id);
-        for(const p of data.projectiles)this.projectiles.set(p.id,{...p});
+        for(const p of data.projectiles)this.syncProjectile(p);
+        for(const [id,p] of this.projectiles)if(!p.pending&&!ids.has(id))this.projectiles.delete(id);
         break;
       }
       case 'projectileDestroyed':{
@@ -118,6 +126,8 @@ class Game {
   }
   showMenu(message){
     this.screen.classList.add('hidden');this.menu.classList.remove('hidden');document.body.classList.remove('in-battle');this.resetInput();
+    this.sentPositions.clear();this.correction={x:0,y:0};this.appliedCorrection={x:0,y:0};
+    for(const [id,p] of this.projectiles)if(p.pending)this.projectiles.delete(id);
     this.notice(message);this.start.disabled=this.socket?.readyState!==WebSocket.OPEN;
     this.start.querySelector('span:nth-child(2)').textContent=message?'再次挑戰':'開始遊戲';
     this.updateHud();
@@ -225,18 +235,64 @@ class Game {
     if(d){this.player.directionX=d.x;this.player.directionY=d.y;}
   }
   shoot(){
-    if(!this.player||!this.playerNetId)return;const now=performance.now();
+    if(!this.player||!this.playerNetId||this.socket?.readyState!==WebSocket.OPEN)return;
+    const now=performance.now();
     if(this.lastShoot&&now-this.lastShoot<R.PACE.fireCooldown+15)return;
+    const p=this.player,shotId=++this.shotSeq,profile=this.shotProfile||R.abilities('');
     this.lastShoot=now;
-    // Send the predicted position before firing so the server uses the latest validated position.
+    // Predict the entire shot locally on release; the authoritative reply
+    // replaces matching pellets by shotId instead of creating duplicates.
+    R.shotDirections(p.directionX,p.directionY,profile.spread).forEach((v,pellet)=>{
+      const id='pending:'+shotId+':'+pellet;
+      this.projectiles.set(id,{id,playerId:this.playerNetId,shotId,pellet,x:p.x,y:p.y,directionX:v.x,directionY:v.y,speed:profile.speed,radius:profile.radius,bounces:0,color:p.color,source:'player',pending:true,pendingUntil:now+1800});
+    });
     this.sendPosition(now,true);
-    this.send({type:'shoot',directionX:this.player.directionX,directionY:this.player.directionY});
-    const p=this.player;this.burst(p.x+p.directionX*27,p.y+p.directionY*27,p.color,5);
+    this.send({type:'shoot',shotId,directionX:p.directionX,directionY:p.directionY});
+    this.burst(p.x+p.directionX*27,p.y+p.directionY*27,p.color,5);
+  }
+  syncProjectile(server){
+    if(!server||!server.id)return;
+    const key='pending:'+server.shotId+':'+server.pellet;
+    const local=this.projectiles.get(server.id)||(server.playerId===this.playerNetId?this.projectiles.get(key):null);
+    if(server.playerId===this.playerNetId)this.projectiles.delete(key);
+    const next={...server};
+    // Advance a received sample by the estimated downlink, at fixed server ticks.
+    const ahead=R.clamp(Math.round(this.netRtt/2/(1000/60)),0,9);
+    for(let i=0;i<ahead;i++)if(!R.stepProjectile(next))break;
+    if(local){
+      const dx=local.x+(local.offsetX||0)-next.x,dy=local.y+(local.offsetY||0)-next.y;
+      // Small corrections are eased visually; don't draw an old trail across a wall
+      // when the server has definitively corrected a bounce or a large divergence.
+      if(Math.hypot(dx,dy)<100&&local.bounces===next.bounces){next.offsetX=dx;next.offsetY=dy;}
+    }
+    this.projectiles.set(server.id,next);
   }
   sendPosition(now,force=false){
-    if(!this.player||(!force&&now-this.lastSend<40))return;
-    this.lastSend=now;const p=this.player;
-    this.send({type:'playerUpdate',x:p.x,y:p.y,directionX:p.directionX,directionY:p.directionY,seq:++this.seq});
+    if(!this.player||(!force&&(now-this.lastSend<33||this.socket?.bufferedAmount>32768)))return;
+    this.lastSend=now;const p=this.player,seq=++this.seq;
+    if(this.send({type:'playerUpdate',x:p.x,y:p.y,directionX:p.directionX,directionY:p.directionY,seq})){
+      this.sentPositions.set(seq,{x:p.x,y:p.y,cx:this.appliedCorrection.x,cy:this.appliedCorrection.y});
+      while(this.sentPositions.size>180)this.sentPositions.delete(this.sentPositions.keys().next().value);
+    }
+  }
+  reconcilePosition(data){
+    const sent=this.sentPositions.get(data.seq);
+    if(!this.player||!sent||data.seq<=this.lastAck)return;
+    this.lastAck=data.seq;
+    // Compare against the position actually sent, not today's predicted position.
+    const dx=data.x-sent.x-(this.appliedCorrection.x-sent.cx),dy=data.y-sent.y-(this.appliedCorrection.y-sent.cy);
+    this.correction={x:Math.abs(dx)<.5?0:dx,y:Math.abs(dy)<.5?0:dy};
+    for(const seq of this.sentPositions.keys())if(seq<=data.seq)this.sentPositions.delete(seq);
+  }
+  correctPosition(dt){
+    const p=this.player,c=this.correction,dist=Math.hypot(c.x,c.y);
+    if(dist<.1)return;
+    const scale=Math.min(1-Math.pow(.78,dt),8*dt/dist);
+    const ox=p.x,oy=p.y;
+    R.movePlayer(p,c.x*scale,c.y*scale);
+    const dx=p.x-ox,dy=p.y-oy;
+    this.appliedCorrection.x+=dx;this.appliedCorrection.y+=dy;
+    c.x-=dx;c.y-=dy;
   }
   resize(){
     const rect=this.canvas.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,2);
@@ -249,11 +305,20 @@ class Game {
       let x=0,y=0;const speed=R.PACE.move;
       if(this.move.active){x=this.move.x;y=this.move.y;}
       else{x=(this.keys.d||this.keys.arrowright?1:0)-(this.keys.a||this.keys.arrowleft?1:0);y=(this.keys.s||this.keys.arrowdown?1:0)-(this.keys.w||this.keys.arrowup?1:0);const d=R.direction(x,y);if(d){x=d.x;y=d.y;}}
-      R.movePlayer(this.player,x*speed*dt,y*speed*dt);this.sendPosition(now);
+      R.movePlayer(this.player,x*speed*dt,y*speed*dt);this.correctPosition(dt);this.sendPosition(now);
     }
     for(const p of [...this.otherPlayers.values(),...this.bots.values()]){const alpha=1-Math.pow(.72,dt);if(Math.hypot(p.targetX-p.x,p.targetY-p.y)>160){p.x=p.targetX;p.y=p.targetY;}else{p.x+=(p.targetX-p.x)*alpha;p.y+=(p.targetY-p.y)*alpha;}}
     for(const p of [...this.otherPlayers.values(),...this.bots.values(),...(this.player?[this.player]:[])])this.updatePose(p,dt);
-    for(const [id,p] of this.projectiles)if(!R.stepProjectile(p,dt))this.projectiles.delete(id);
+    if(now-this.lastPing>1500&&this.socket?.readyState===WebSocket.OPEN){this.lastPing=now;this.send({type:'netPing',sent:now});}
+    this.projectileFrames+=dt;
+    const steps=Math.floor(this.projectileFrames);this.projectileFrames-=steps;
+    for(const [id,p] of this.projectiles){
+      if(p.pending&&now>p.pendingUntil){this.projectiles.delete(id);continue;}
+      let alive=true;
+      for(let i=0;i<steps;i++)if(!R.stepProjectile(p)){alive=false;break;}
+      if(!alive){this.projectiles.delete(id);continue;}
+      p.offsetX=(p.offsetX||0)*Math.pow(.84,dt);p.offsetY=(p.offsetY||0)*Math.pow(.84,dt);
+    }
     this.particles=this.particles.filter(p=>p.life>0);for(const p of this.particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;}
     if(!this.lastHud||now-this.lastHud>150){this.lastHud=now;this.updateHud();if(this.player)this.drawMinimap();}
     this.render();requestAnimationFrame(t=>this.loop(t));
@@ -377,7 +442,7 @@ class Game {
     ctx.fillStyle='#091721';ctx.fillRect(p.x-barW/2,y,barW,4);ctx.fillStyle=isBot?'#ffac55':p.hp>4?'#6befac':'#ff896f';ctx.fillRect(p.x-barW/2,y,barW*Math.max(0,p.hp)/(p.maxHp||10),4);
   }
   drawProjectile(ctx,p){
-    ctx.save();const color=p.color||'#ffae6b',length=14+p.speed*1.8;ctx.lineCap='round';ctx.strokeStyle=color;ctx.globalAlpha=.45;ctx.lineWidth=p.radius*1.3;ctx.beginPath();ctx.moveTo(p.x-p.directionX*length,p.y-p.directionY*length);ctx.lineTo(p.x,p.y);ctx.stroke();ctx.globalAlpha=1;ctx.fillStyle=color;ctx.shadowColor=color;ctx.shadowBlur=12;ctx.beginPath();ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='#f9ffff';ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,p.radius*.42),0,Math.PI*2);ctx.fill();ctx.restore();
+    ctx.save();ctx.translate(p.offsetX||0,p.offsetY||0);const color=p.color||'#ffae6b',length=14+p.speed*1.8;ctx.lineCap='round';ctx.strokeStyle=color;ctx.globalAlpha=.45;ctx.lineWidth=p.radius*1.3;ctx.beginPath();ctx.moveTo(p.x-p.directionX*length,p.y-p.directionY*length);ctx.lineTo(p.x,p.y);ctx.stroke();ctx.globalAlpha=1;ctx.fillStyle=color;ctx.shadowColor=color;ctx.shadowBlur=12;ctx.beginPath();ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='#f9ffff';ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,p.radius*.42),0,Math.PI*2);ctx.fill();ctx.restore();
   }
 }
 window.game=new Game();
