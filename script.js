@@ -1,733 +1,348 @@
-// ✅ 在檔案上方 Game class 前面加這個工具函數
-function hideDefInName(name) {
-  return typeof name === 'string'
-    ? name.replace(/def/gi, '')
-    : name;
-}
-
+'use strict';
+const R=window.ShotRules;
+const $=id=>document.getElementById(id);
 class Game {
-  constructor() {
-    this.canvas = null;
-    this.ctx = null;
-    this.player = null;
-    this.otherPlayers = new Map();
-    this.playerName = '';     
-    this.playerNetId = null;  
-    this.projectiles = [];
-    
-    this.mapWidth = 1200;
-    this.mapHeight = 1200;
-    
-    this.walls = [
-      { x: 150, y: 150, w: 200, h: 50 },
-      { x: 850, y: 150, w: 200, h: 50 },
-      { x: 150, y: 1000, w: 200, h: 50 },
-      { x: 850, y: 1000, w: 200, h: 50 },
-      { x: 550, y: 400, w: 100, h: 400 },
-      { x: 250, y: 500, w: 50,  h: 200 },
-      { x: 900, y: 500, w: 50,  h: 200 }
-    ];
-
-    this.killFeed = []; 
-    this.isRunning = true; //🔥 修改：一開始就設為 true，讓首頁持續渲染戰場
-    this.isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-    this.socket = null;
-    this.gridSize = 50; 
-    this.killCounts = new Map();
-    this.keys = {};
-    this.mousePos = { x: 0, y: 0 };
-    this.selectedColor = '#3498db'; 
-    this.joystick = {
-      active: false,
-      startX: 0,
-      startY: 0,
-      currentX: 0,
-      currentY: 0
+  constructor(){
+    this.canvas=$('gameCanvas');this.ctx=this.canvas.getContext('2d');
+    this.mini=$('minimap');this.miniCtx=this.mini.getContext('2d');
+    this.menu=$('mainMenu');this.screen=$('gameScreen');this.start=$('startBtn');
+    this.player=null;this.playerNetId=null;this.otherPlayers=new Map();this.bots=new Map();this.poses=new Map();this.projectiles=new Map();
+    this.killFeed=[];this.particles=[];this.keys=Object.create(null);this.selectedColor=R.colors[0];
+    this.socket=null;this.joining=false;this.retry=1000;this.lastSend=0;this.lastShoot=0;this.seq=0;
+    this.touchAim=false;this.move={x:0,y:0,active:false};this.mouse={x:0,y:0,active:false};
+    this.size={w:0,h:0,dpr:1};this.camera={x:600,y:600,scale:1};this.lastFrame=performance.now();
+    this.resize();window.addEventListener('resize',()=>this.resize());
+    if(window.visualViewport)window.visualViewport.addEventListener('resize',()=>this.resize());
+    this.bind();this.connect();requestAnimationFrame(t=>this.loop(t));
+  }
+  setConnection(connected,text){
+    $('connection-status').classList.toggle('connected',connected);
+    $('connection-status').querySelector('span').textContent=text;
+    this.start.disabled=!connected||this.joining;
+  }
+  notice(text){
+    $('menuNotice').textContent=text||'';$('menuNotice').hidden=!text;
+  }
+  send(data){if(this.socket?.readyState===WebSocket.OPEN){this.socket.send(JSON.stringify(data));return true;}return false;}
+  connect(){
+    const protocol=location.protocol==='https:'?'wss:':'ws:';
+    const socket=new WebSocket(protocol+'//'+location.host);this.socket=socket;
+    this.setConnection(false,'正在連線…');
+    socket.onopen=()=>{this.retry=1000;this.setConnection(true,'已連線 · 可加入戰場');this.send({type:'spectateHello'});};
+    socket.onmessage=e=>{try{this.handle(JSON.parse(e.data));}catch(error){console.warn('Unable to read game message',error);}};
+    socket.onerror=()=>this.setConnection(false,'連線異常');
+    socket.onclose=()=>{
+      if(this.socket!==socket)return;
+      const wasPlaying=!!this.player||this.joining;
+      this.joining=false;this.player=null;this.playerNetId=null;this.otherPlayers.clear();this.bots.clear();this.poses.clear();this.projectiles.clear();
+      this.showMenu(wasPlaying?'連線中斷，重新連線後即可再次進場。':null);
+      this.setConnection(false,'連線中斷 · 自動重連中');
+      setTimeout(()=>{if(this.socket===socket)this.connect();},this.retry);
+      this.retry=Math.min(this.retry*2,10000);
     };
-    this.init();
   }
-
-  init() {
-    this.setupCanvas();
-    this.setupEventListeners();
-    this.initSocket();
-    this.initTips(); 
-    this.gameLoop(); //🔥 新增：初始化完成後直接啟動畫面的渲染迴圈
+  upsertPlayer(p){
+    if(p.id===this.playerNetId)return;
+    const existing=this.otherPlayers.get(p.id);
+    if(existing){existing.targetX=p.x;existing.targetY=p.y;existing.directionX=p.directionX;existing.directionY=p.directionY;existing.hp=p.hp;existing.streak=p.streak;existing.botsDefeated=p.botsDefeated;}
+    else this.otherPlayers.set(p.id,{...p,targetX:p.x,targetY:p.y});
   }
-  initTips() {                      // ✅ 新增方法
-    const tips = [
-      "如果名字前後加四個空白會有驚喜！",
-      "不如在名字前加個ex試試！",
-      "預判是重點！",
-      "蝦打是殺人的精髓！",
-      "打到他人會扣血",
-      "來比比手速吧！",
-      "不妨試試 tetrischjhs.netlify.app！"
-    ];
-    const tipBox = document.getElementById("tip-box");
-    if (!tipBox) return;
-    const update = () => {
-      tipBox.textContent = tips[Math.floor(Math.random() * tips.length)];
-    };
-    update();
-    setInterval(update, 20000);
-  }
-
-  initSocket() {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}`;
-    try {
-      this.socket = new WebSocket(wsUrl);
-      this.socket.onopen = () => {
-        console.log('已連接到伺服器');
-        // ✅ 旁觀者打招呼，索取一次玩家清單
-        this.socket.send(JSON.stringify({ type: 'spectateHello' }));
-      };
-      this.socket.onmessage = (event) => {
-        // console.log('[Client] 收到訊息：', event.data);
-        this.handleServerMessage(JSON.parse(event.data));
-      };
-      this.socket.onclose = () => { console.log('與伺服器連接斷開'); this.socket = null; };
-      this.socket.onerror = (error) => console.error('WebSocket 錯誤:', error);
-    } catch (error) {
-      console.error('無法連接到伺服器:', error);
-    }
-  }
-
-  handleServerMessage(data) {
-    switch (data.type) {
+  handle(data){
+    switch(data.type){
       case 'joinAck':
-      // 記下伺服器分給我的唯一 ID
-        this.playerNetId = data.id;
-        break;
-
-      case 'currentPlayers':
-        data.players.forEach(p => {
-          if (p.id !== this.playerNetId) {
-            //🔥 修改：把原本寫死的 '#e67e22' 換成 p.color
-            this.otherPlayers.set(p.id, new Player(p.x, p.y, p.color || '#e67e22', p.displayName, p.hp ?? 10));
-          }
-        });
-        break;
-      case 'playerJoined':
-        if (data.player.id !== this.playerNetId) {
-          this.otherPlayers.set(
-            data.player.id,
-            //🔥 修改：接收新玩家的顏色 data.player.color
-            new Player(data.player.x, data.player.y, data.player.color || '#e67e22', data.player.displayName, data.player.hp ?? 10)
-          );
-        }
-        break;
-      case 'playerUpdate':
-        if (data.player.id !== this.playerNetId && this.otherPlayers.has(data.player.id)) {
-          const p = this.otherPlayers.get(data.player.id);
-          // 🔥 修改：不要直接改變實體座標，而是告訴他「你接下來該往哪裡平滑移動」
-          p.targetX = data.player.x;
-          p.targetY = data.player.y;
-          p.directionX = data.player.directionX;
-          p.directionY = data.player.directionY;
-        }
-        break;
-      case 'playerLeft':
-        this.otherPlayers.delete(data.playerId);
-        break;
-      case 'projectileCreated':
-        this.projectiles.push(new Projectile(
-          data.projectile.x,
-          data.projectile.y,
-          data.projectile.directionX,
-          data.projectile.directionY,
-          data.projectile.playerId,
-          data.projectile.radius || 5,
-          data.projectile.speed || 10,
-          data.projectile.id
-        ));
-        break;
-      //🔥 新增：監聽伺服器廣播的子彈銷毀，避免別人的子彈打中人後還留在畫面上
-      case 'projectileDestroyed':
-        this.projectiles = this.projectiles.filter(p => p.id !== data.projectileId);
-        break;
-      case 'systemMessage':
-        this.killFeed.push({
-          text: data.message,
-          time: Date.now()
-        });
-        break;
-      case 'hpUpdate': {
-        const id = data.playerId;
-        const newHp = data.hp;
-        if (id === this.playerNetId && this.player) {
-          this.player.hp = newHp;
-        } else if (this.otherPlayers.has(id)) {
-          this.otherPlayers.get(id).hp = newHp;
+        this.joining=false;this.playerNetId=data.id;this.player={...data.player};
+        this.otherPlayers.delete(data.id);this.lastSend=0;this.seq=0;this.lastShoot=0;this.killFeed=[];this.particles=[];
+        this.resetInput();this.notice(null);this.menu.classList.add('hidden');this.screen.classList.remove('hidden');
+        $('hudName').textContent=this.player.displayName;$('hudColor').style.backgroundColor=this.player.color;
+        this.updateHud();break;
+      case 'joinRejected': this.joining=false;this.setConnection(true,'已連線');this.start.querySelector('span:nth-child(2)').textContent='開始遊戲';this.notice(data.message);break;
+      case 'currentPlayers':{
+        const ids=new Set(data.players.map(p=>p.id));
+        for(const id of this.otherPlayers.keys())if(!ids.has(id)||id===this.playerNetId)this.otherPlayers.delete(id);
+        for(const p of data.players)this.upsertPlayer(p);
+        this.updateHud();break;
+      }
+      case 'botsUpdate':{
+        const ids=new Set(data.bots.map(b=>b.id));
+        for(const id of this.bots.keys())if(!ids.has(id)){this.bots.delete(id);this.poses.delete(id);}
+        for(const b of data.bots){
+          const p=this.bots.get(b.id);
+          if(p){p.targetX=b.x;p.targetY=b.y;p.directionX=b.directionX;p.directionY=b.directionY;p.hp=b.hp;p.charging=b.charging;p.chargeProgress=b.chargeProgress;}
+          else this.bots.set(b.id,{...b,targetX:b.x,targetY:b.y});
         }
         break;
       }
-      case 'playerHit': {
-        const victimId = data.playerId;
-        const killerId = data.killerId;
-
-        // UI & 狀態
-        if (victimId === this.playerNetId) {
-          this.playerHit();
-        } else {
-          console.log('刪除玩家:', victimId);
-          this.otherPlayers.delete(victimId);
-          this.render();
-        }
-
-        // 計數：killer +1、victim 歸零
-        let killerCount = null;
-        if (killerId) {
-          killerCount = (this.killCounts.get(killerId) || 0) + 1;
-          this.killCounts.set(killerId, killerCount);
-        }
-        this.killCounts.set(victimId, 0);
-
-        // Kill feed：帶出累積 K
-        const suffix = (killerId && killerCount !== null) ? ` | 連殺:${killerCount}` : '';
-        const killerName = killerId ?? '未知';
-        this.killFeed.push({
-          text: `${killerName} 擊殺了 ${victimId}${suffix}`,
-          time: Date.now()
-        });
+      case 'botDestroyed':{
+        this.burst(data.x,data.y,'#ffb461',24);
+        this.bots.delete(data.botId);this.poses.delete(data.botId);
+        const killer=data.killerId===this.playerNetId?this.player:this.otherPlayers.get(data.killerId);
+        if(killer)killer.botsDefeated=data.botsDefeated;
+        this.killFeed.unshift({text:data.killerName+' 摧毀 '+data.displayName,time:Date.now()});
+        this.updateHud();break;
+      }
+      case 'playerJoined':this.upsertPlayer(data.player);this.updateHud();break;
+      case 'playerUpdate':this.upsertPlayer(data.player);break;
+      case 'positionAck':
+        if(this.player&&data.seq===this.seq&&Math.hypot(this.player.x-data.x,this.player.y-data.y)>28){this.player.x=data.x;this.player.y=data.y;}break;
+      case 'playerLeft':this.otherPlayers.delete(data.playerId);this.poses.delete(data.playerId);this.updateHud();break;
+      case 'projectileCreated':this.projectiles.set(data.projectile.id,{...data.projectile});break;
+      case 'projectilesUpdate':{
+        const ids=new Set(data.projectiles.map(p=>p.id));
+        for(const id of this.projectiles.keys())if(!ids.has(id))this.projectiles.delete(id);
+        for(const p of data.projectiles)this.projectiles.set(p.id,{...p});
         break;
+      }
+      case 'projectileDestroyed':{
+        const p=this.projectiles.get(data.projectileId);
+        if(p)this.burst(p.x,p.y,p.color||'#ffb461',7);this.projectiles.delete(data.projectileId);break;
+      }
+      case 'hpUpdate':{
+        const p=data.playerId===this.playerNetId?this.player:this.otherPlayers.get(data.playerId);
+        if(p){if(data.hp<p.hp)this.burst(p.x,p.y,'#ffb461',10);p.hp=data.hp;}
+        this.updateHud();break;
+      }
+      case 'playerHit':{
+        const victim=data.playerId===this.playerNetId?this.player:this.otherPlayers.get(data.playerId);
+        if(victim)this.burst(victim.x,victim.y,victim.color,20);
+        const killer=data.killerId===this.playerNetId?this.player:this.otherPlayers.get(data.killerId);
+        if(killer&&data.killerType!=='bot')killer.streak=data.streak;
+        this.killFeed.unshift({text:data.killerName+' 擊敗 '+data.victimName,time:Date.now()});
+        this.poses.delete(data.playerId);
+        if(data.playerId===this.playerNetId){
+          this.player=null;this.playerNetId=null;this.joining=false;
+          this.showMenu('被 '+data.killerName+' 擊敗了！再挑戰一次吧。');
+        }else this.otherPlayers.delete(data.playerId);
+        this.updateHud();break;
       }
     }
   }
-  
-  drawGridOnContext(ctx) {
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1;
-    ctx.globalAlpha = 0.06;
-    for (let x = 0; x <= this.mapWidth; x += this.gridSize) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, this.mapHeight); ctx.stroke();
-    }
-    for (let y = 0; y <= this.mapHeight; y += this.gridSize) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.mapWidth, y); ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
+  showMenu(message){
+    this.screen.classList.add('hidden');this.menu.classList.remove('hidden');this.resetInput();
+    this.notice(message);this.start.disabled=this.socket?.readyState!==WebSocket.OPEN;
+    this.start.querySelector('span:nth-child(2)').textContent=message?'再次挑戰':'開始遊戲';
+    this.updateHud();
   }
-
-  setupCanvas() {
-    this.canvas = document.getElementById('gameCanvas');
-    this.ctx = this.canvas.getContext('2d');
-    this.resizeCanvas();
-    window.addEventListener('resize', () => this.resizeCanvas());
+  resetInput(){
+    this.keys=Object.create(null);this.move={x:0,y:0,active:false};this.touchAim=false;this.mouse.active=false;
+    for(const id of ['joystickKnob','aimKnob'])$(id).style.transform='translate(-50%,-50%)';
   }
-
-  resizeCanvas() {
-    this.canvas.width = window.innerWidth;
-    this.canvas.height = window.innerHeight;
-  }
-
-  setupEventListeners() {
-    document.getElementById('startBtn').addEventListener('click', () => this.startGame());
-    
-    document.querySelectorAll('.color-option').forEach(option => {
-      option.addEventListener('click', (e) => {
-        document.querySelectorAll('.color-option').forEach(opt => opt.classList.remove('selected'));
-        e.target.classList.add('selected');
-        this.selectedColor = e.target.getAttribute('data-color');
-      });
-    });
-
-    document.addEventListener('keydown', (e) => { if (e.key) this.keys[e.key.toLowerCase()] = true; });
-    document.addEventListener('keyup', (e) => { if (e.key) this.keys[e.key.toLowerCase()] = false; });
-    document.addEventListener('mousemove', (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      this.mousePos.x = e.clientX - rect.left;
-      this.mousePos.y = e.clientY - rect.top;
-    });
-    document.addEventListener('click', (e) => {
-      //🔥 修改：加上 this.player 判斷，避免在首頁觀戰時點擊滑鼠會不小心觸發射擊
-      if (this.player && !this.joystick.active) this.shoot();
-    });
-    this.setupTouchControls();
-  }
-
-  setupTouchControls() {
-    const joystick = document.getElementById('joystick');
-    const knob = document.getElementById('joystickKnob');
-    let touchId = null;
-
-    document.addEventListener('touchstart', (e) => {
-      if (!this.player) return; //🔥 新增：如果還沒開始遊戲，不觸發虛擬搖桿
-      if (e.touches.length > 0) {
-        const touch = e.touches[0];
-        touchId = touch.identifier;
-        this.joystick.startX = this.joystick.currentX = touch.clientX;
-        this.joystick.startY = this.joystick.currentY = touch.clientY;
-        this.joystick.active = true;
-        joystick.style.display = 'block';
-        joystick.style.left = `${touch.clientX - 60}px`;
-        joystick.style.top = `${touch.clientY - 60}px`;
+  bind(){
+    $('joinForm').addEventListener('submit',e=>{
+      e.preventDefault();if(this.joining||this.player||this.socket?.readyState!==WebSocket.OPEN)return;
+      this.joining=true;this.start.disabled=true;this.start.querySelector('span:nth-child(2)').textContent='加入中…';
+      if(!this.send({type:'playerJoin',displayName:$('playerIdInput').value,color:this.selectedColor})){
+        this.joining=false;this.start.querySelector('span:nth-child(2)').textContent='開始遊戲';
       }
     });
-
-    document.addEventListener('touchmove', (e) => {
-      for (let touch of e.touches) {
-        if (touch.identifier === touchId && this.joystick.active) {
-          this.joystick.currentX = touch.clientX;
-          this.joystick.currentY = touch.clientY;
-          this.updateJoystickKnob(knob);
-          e.preventDefault();
-        }
-      }
+    for(const button of document.querySelectorAll('.color-option'))button.addEventListener('click',()=>{
+      for(const b of document.querySelectorAll('.color-option')){b.classList.toggle('selected',b===button);b.setAttribute('aria-pressed',String(b===button));}
+      this.selectedColor=button.dataset.color;
     });
-
-    document.addEventListener('touchend', (e) => {
-      for (let touch of e.changedTouches) {
-        if (touch.identifier === touchId) {
-          this.joystick.active = false;
-          touchId = null;
-          knob.style.transform = 'translate(-50%, -50%)';
-          joystick.style.display = 'none';
-          if (this.player) this.shoot(); //🔥 修改：確保有玩家實體才能射擊
-          break;
-        }
-      }
+    $('leaveBtn').addEventListener('click',()=>{
+      this.send({type:'playerLeave'});this.poses.delete(this.playerNetId);this.player=null;this.playerNetId=null;this.joining=false;this.showMenu(null);
     });
-  }
-
-  updateJoystickKnob(knob) {
-    const deltaX = this.joystick.currentX - this.joystick.startX;
-    const deltaY = this.joystick.currentY - this.joystick.startY;
-    const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
-    const maxDistance = 40;
-    if (distance <= maxDistance) {
-      knob.style.transform = `translate(${deltaX - 20}px, ${deltaY - 20}px)`;
-    } else {
-      const angle = Math.atan2(deltaY, deltaX);
-      knob.style.transform = `translate(${Math.cos(angle) * maxDistance - 20}px, ${Math.sin(angle) * maxDistance - 20}px)`;
-    }
-  }
-
- startGame() {
-    const input = document.getElementById('playerIdInput');
-    const rawId = input ? input.value : '';
-    this.playerName = rawId.trim() !== '' ? rawId : Math.random().toString(36).substr(2, 9);
-
-    document.getElementById('mainMenu').classList.add('hidden');
-    document.getElementById('gameScreen').classList.remove('hidden');
-
-    let spawnX, spawnY;
-    let isColliding = true;
-    const playerRadius = 20;
-
-    while (isColliding) {
-      spawnX = Math.random() * this.mapWidth / 2 + this.mapWidth / 4;
-      spawnY = Math.random() * this.mapHeight / 2 + this.mapHeight / 4;
-      isColliding = false;
-
-      for (let w of this.walls) {
-        if (spawnX + playerRadius > w.x && spawnX - playerRadius < w.x + w.w &&
-            spawnY + playerRadius > w.y && spawnY - playerRadius < w.y + w.h) {
-          isColliding = true; 
-          break;
-        }
-      }
-    }
-
-    this.player = new Player(
-      spawnX,
-      spawnY,
-      this.selectedColor, 
-      this.playerName
-    );
-
-    this.killCounts.clear();
-    this.projectiles = [];
-    //🔥 修改：移除 this.otherPlayers.clear()，確保加入瞬間不會看到場上的人閃爍消失
-    //🔥 修改：移除 this.isRunning = true 與 this.gameLoop()，因為迴圈已經在背景執行了
-
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify({
-        type: 'playerJoin',
-        displayName: this.playerName,
-        x: this.player.x,
-        y: this.player.y,
-        color: this.selectedColor
-      }));
-    }
-  }
-
-  gameLoop() {
-    if (!this.isRunning) return;
-    this.update();
-    this.render();
-    requestAnimationFrame(() => this.gameLoop());
-  }
-
-  update() {
-    this.updatePlayer();
-    this.updateProjectiles();
-    this.updateOtherPlayers();
-    this.checkCollisions();
-  }
-
-  updatePlayer() {
-    if (!this.player) return;
-    
-    //🔥 修改：完美整合搖桿與鍵盤判斷。不再被 isMobile 綁死，解決平板或觸控筆電誤判導致完全動不了的問題
-    if (this.joystick.active) {
-      const dx = this.joystick.currentX - this.joystick.startX;
-      const dy = this.joystick.currentY - this.joystick.startY;
-      const len = Math.sqrt(dx * dx + dy * dy);
-      if (len > 0) {
-        const maxSpeed = 8;
-        const normX = dx / len; 
-        const normY = dy / len;
-        const speed = Math.min(len * 0.1, maxSpeed);
-        this.player.move(normX * speed, normY * speed);
-        this.player.setDirection(dx, dy);
-      } 
-    } else {
-      let mx = 0, my = 0;
-      if (this.keys['w'] || this.keys['arrowup']) my -= 1;
-      if (this.keys['s'] || this.keys['arrowdown']) my += 1;
-      if (this.keys['a'] || this.keys['arrowleft']) mx -= 1;
-      if (this.keys['d'] || this.keys['arrowright']) mx += 1;
-
-      //🔥 新增：對角線移動正規化，防止斜向移動速度過快
-      if (mx !== 0 && my !== 0) {
-        const len = Math.sqrt(mx * mx + my * my);
-        mx /= len;
-        my /= len;
-      }
-
-      this.player.move(mx * 5, my * 5);
-      
-      //🔥 修改：修復滑鼠瞄準偏移。因為畫面會跟著玩家移動，滑鼠(螢幕座標)應直接與螢幕中心做計算
-      const dx = this.mousePos.x - (this.canvas.width / 2);
-      const dy = this.mousePos.y - (this.canvas.height / 2);
-      this.player.setDirection(dx, dy);
-    }
-    
-    if (this.socket && this.socket.readyState === WebSocket.OPEN && this.playerNetId) {
-      this.socket.send(JSON.stringify({
-        type: 'playerUpdate',
-        playerId: this.playerNetId,
-        x: this.player.x,
-        y: this.player.y,
-        directionX: this.player.directionX,
-        directionY: this.player.directionY
-      }));
-    }
-  }
-
-  updateOtherPlayers() {
-    // 🔥 新增：利用線性插值 (Lerp) 讓其他玩家的移動變平滑
-    for (let [id, p] of this.otherPlayers.entries()) {
-      if (p.targetX !== undefined && p.targetY !== undefined) {
-        const dx = p.targetX - p.x;
-        const dy = p.targetY - p.y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-
-        // 防呆機制：如果距離太遠 (大於100像素，例如剛重生或延遲太大)，就直接瞬移過去，避免畫面出現「飛過去」的奇葩現象
-        if (dist > 100) {
-          p.x = p.targetX;
-          p.y = p.targetY;
-        } else {
-          // 平滑靠近目標點 (0.3 是平滑係數，越小越平滑但會越慢，0.2 ~ 0.4 通常是最佳手感)
-          p.x += dx * 0.3;
-          p.y += dy * 0.3;
-        }
-      }
-    }
-  }
-
-  updateProjectiles() {
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const proj = this.projectiles[i];
-      
-      proj.bounces = proj.bounces || 0;
-
-      // X 軸移動與反彈 (包含牆壁與世界邊緣)
-      proj.x += proj.directionX * proj.speed;
-      let hitX = false;
-      for (let w of this.walls) {
-        if (proj.x > w.x && proj.x < w.x + w.w && proj.y > w.y && proj.y < w.y + w.h) {
-          hitX = true; break;
-        }
-      }
-      // 檢查是否撞到世界左右邊緣
-      if (proj.x < 0 || proj.x > this.mapWidth) hitX = true;
-
-      if (hitX) {
-        proj.directionX *= -1; // 反轉 X 方向
-        proj.x += proj.directionX * proj.speed * 2; // 推離障礙物避免卡死
-        proj.bounces++;
-      }
-
-      // Y 軸移動與反彈 (包含牆壁與世界邊緣)
-      proj.y += proj.directionY * proj.speed;
-      let hitY = false;
-      for (let w of this.walls) {
-        if (proj.x > w.x && proj.x < w.x + w.w && proj.y > w.y && proj.y < w.y + w.h) {
-          hitY = true; break;
-        }
-      }
-      // 檢查是否撞到世界上下邊緣
-      if (proj.y < 0 || proj.y > this.mapHeight) hitY = true;
-
-      if (hitY) {
-        proj.directionY *= -1; // 反轉 Y 方向
-        proj.y += proj.directionY * proj.speed * 2;
-        proj.bounces++;
-      }
-
-      // 超過反彈次數就刪除 (不再因為飛出邊界刪除，因為現在已經會反彈了)
-      if (proj.bounces > 2) {
-        this.projectiles.splice(i, 1);
-      }
-    }
-  }
-
-  checkCollisions() {
-    // 🔥 新增：如果還沒有加入遊戲（觀戰中，沒有 this.player），就直接跳過碰撞計算
-    if (!this.player) return;
-
-    for (let proj of this.projectiles) {
-      if (proj.playerId !== this.playerNetId) {  
-        const dist = Math.hypot(proj.x - this.player.x, proj.y - this.player.y);
-        if (dist < this.player.radius + proj.radius) {
-          // 回報命中給伺服器，交由伺服器扣血／判死亡
-          if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-            this.socket.send(JSON.stringify({
-              type: 'playerDamaged',
-              victimId: this.playerNetId,
-              shooterId: proj.playerId,
-              projectileId: proj.id
-            }));
-          }
-          // 客戶端先把這顆子彈移除，避免多次觸發（伺服器也會廣播正式移除）  
-          this.projectiles = this.projectiles.filter(p => p.id !== proj.id);
-          return; // 一次處理一顆就好
-        }
-      }
-    }
-  }
-
-  playerHit() {
-    if (this.playerNetId) this.killCounts.set(this.playerNetId, 0);
-    //🔥 修改：不再設定 this.isRunning = false，讓迴圈繼續運作以維持觀戰畫面
-    document.getElementById('gameScreen').classList.add('hidden');
-    document.getElementById('mainMenu').classList.remove('hidden');
-    //🔥 修改：不再執行 this.otherPlayers.clear()，讓你可以繼續在畫面上看到擊殺你的人
-    this.projectiles = [];
-    this.player = null;
-  }
-
-  shoot() {
-    //🔥 新增：防抖機制，防止手機端同時觸發 touch 和 click 導致一次射出兩顆子彈
-    const now = Date.now();
-    if (now - (this.lastShootTime || 0) < 100) return; // 100毫秒內只能射擊一次
-    this.lastShootTime = now;
-
-    let bulletRadius = 5;
-    if (this.playerName.startsWith("    ") && this.playerName.endsWith("    ")) {
-      bulletRadius = 10; // ✅ 加大子彈
-    }
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify({
-        type: 'shoot',
-        x: this.player.x,
-        y: this.player.y,
-        directionX: this.player.directionX,
-        directionY: this.player.directionY,
-        playerId: this.playerNetId,
-        radius: bulletRadius
-      }));
-    }
-  }
-
-  drawGrid() {
-    this.drawGridOnContext(this.ctx);
-    this.ctx.strokeStyle = '#ffffff';
-    this.ctx.lineWidth = 1;
-    this.ctx.globalAlpha = 0.06;
-    for (let x = 0; x <= this.mapWidth; x += this.gridSize) {
-      this.ctx.beginPath();
-      this.ctx.moveTo(x, 0);
-      this.ctx.lineTo(x, this.mapHeight);
-      this.ctx.stroke();
-    }
-    for (let y = 0; y <= this.mapHeight; y += this.gridSize) {
-      this.ctx.beginPath();
-      this.ctx.moveTo(0, y);
-      this.ctx.lineTo(this.mapWidth, y);
-      this.ctx.stroke();
-    }
-    this.ctx.globalAlpha = 1;
-  }
-
-  render() {
-    //🔥 修改：判定焦點，自己 > 場上其他任一玩家 > 地圖正中心
-    let focusX = this.mapWidth / 2;
-    let focusY = this.mapHeight / 2;
-
-    if (this.player) {
-      focusX = this.player.x;
-      focusY = this.player.y;
-    } else if (this.otherPlayers.size > 0) {
-      // 抓取 Map 中的第一個玩家當作觀戰焦點
-      const firstPlayer = this.otherPlayers.values().next().value;
-      focusX = firstPlayer.x;
-      focusY = firstPlayer.y;
-    }
-
-    const camX = focusX - this.canvas.width / 2;
-    const camY = focusY - this.canvas.height / 2;
-
-    this.ctx.fillStyle = '#34495e'; 
-    this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    this.ctx.save();
-    this.ctx.translate(-camX, -camY);
-    
-    this.ctx.fillStyle = '#2c3e50'; 
-    this.ctx.fillRect(0, 0, this.mapWidth, this.mapHeight);
-    this.drawGrid();
-
-    this.ctx.fillStyle = '#7f8c8d'; 
-    for (let w of this.walls) {
-      this.ctx.fillRect(w.x, w.y, w.w, w.h);
-      this.ctx.strokeStyle = '#1a252f'; 
-      this.ctx.lineWidth = 3;
-      this.ctx.strokeRect(w.x, w.y, w.w, w.h);
-    }
-
-    if (this.player) this.player.render(this.ctx);
-    for (let [id, player] of this.otherPlayers.entries()) {
-      if (player) player.render(this.ctx);
-    }
-    this.projectiles.forEach(p => p.render(this.ctx));
-    this.ctx.restore();
-    
-    this.ctx.fillStyle = 'white';
-    this.ctx.font = '16px Arial';
-    this.ctx.textAlign = 'left';
-    let now = Date.now();
-    this.killFeed = this.killFeed.filter(msg => now - msg.time < 5000); 
-    this.killFeed.forEach((msg, index) => {
-      this.ctx.fillText(msg.text, 20, 30 + index * 20);
+    window.addEventListener('keydown',e=>{
+      if(!this.player)return;
+      const key=e.key.toLowerCase();
+      if(['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright',' '].includes(key)){e.preventDefault();this.keys[key]=true;if(key===' '&&!e.repeat)this.shoot();}
+      if(key==='escape')$('leaveBtn').click();
     });
+    window.addEventListener('keyup',e=>{this.keys[e.key.toLowerCase()]=false;});
+    window.addEventListener('blur',()=>this.resetInput());
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)this.resetInput();});
+    this.canvas.addEventListener('pointermove',e=>{
+      if(!this.player||e.pointerType==='touch')return;
+      this.mouse={x:e.clientX,y:e.clientY,active:true};
+      this.aimAt(e.clientX,e.clientY);
+    });
+    this.canvas.addEventListener('pointerdown',e=>{
+      if(!this.player||e.button!==0)return;
+      this.aimAt(e.clientX,e.clientY);this.shoot();
+    });
+    this.bindStick($('joystick'),$('joystickKnob'),false);
+    this.bindStick($('aimJoystick'),$('aimKnob'),true);
+  }
+  bindStick(el,knob,aim){
+    let id=null,last={x:0,y:0};
+    const update=e=>{
+      const r=el.getBoundingClientRect(),radius=r.width*.33;
+      const x=(e.clientX-r.left-r.width/2)/radius,y=(e.clientY-r.top-r.height/2)/radius;
+      const len=Math.hypot(x,y),scale=len>1?1/len:1;
+      last={x:x*scale,y:y*scale};
+      knob.style.transform='translate(calc(-50% + '+last.x*radius+'px),calc(-50% + '+last.y*radius+'px))';
+      if(aim){this.touchAim=true;this.mouse.active=false;const d=R.direction(last.x,last.y);if(this.player&&len>.13&&d){this.player.directionX=d.x;this.player.directionY=d.y;}}
+      else this.move={...last,active:true};
+    };
+    el.addEventListener('pointerdown',e=>{if(!this.player||id!==null)return;e.preventDefault();id=e.pointerId;el.setPointerCapture(id);update(e);});
+    el.addEventListener('pointermove',e=>{if(e.pointerId===id&&el.hasPointerCapture(id))update(e);});
+    const finish=(e,fire)=>{
+      if(e.pointerId!==id)return;id=null;knob.style.transform='translate(-50%,-50%)';
+      if(aim){this.touchAim=false;if(fire&&this.player)this.shoot();}
+      else this.move={x:0,y:0,active:false};
+    };
+    el.addEventListener('pointerup',e=>finish(e,true));
+    el.addEventListener('pointercancel',e=>finish(e,false));
+    el.addEventListener('lostpointercapture',e=>finish(e,false));
+  }
+  aimAt(x,y){
+    if(!this.player)return;
+    const d=R.direction(x-this.size.w/2,y-this.size.h/2);
+    if(d){this.player.directionX=d.x;this.player.directionY=d.y;}
+  }
+  shoot(){
+    if(!this.player||!this.playerNetId)return;const now=performance.now();
+    if(this.lastShoot&&now-this.lastShoot<105)return;
+    this.lastShoot=now;
+    // Send the predicted position before firing so the server uses the latest validated position.
+    this.sendPosition(now,true);
+    this.send({type:'shoot',directionX:this.player.directionX,directionY:this.player.directionY});
+    const p=this.player;this.burst(p.x+p.directionX*27,p.y+p.directionY*27,p.color,5);
+  }
+  sendPosition(now,force=false){
+    if(!this.player||(!force&&now-this.lastSend<40))return;
+    this.lastSend=now;const p=this.player;
+    this.send({type:'playerUpdate',x:p.x,y:p.y,directionX:p.directionX,directionY:p.directionY,seq:++this.seq});
+  }
+  resize(){
+    const rect=this.canvas.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,2);
+    this.size={w:Math.max(1,rect.width),h:Math.max(1,rect.height),dpr};
+    this.canvas.width=Math.round(this.size.w*dpr);this.canvas.height=Math.round(this.size.h*dpr);
+  }
+  loop(now){
+    const dt=Math.min(3,Math.max(0,(now-this.lastFrame)/(1000/60)));this.lastFrame=now;
+    if(this.player){
+      let x=0,y=0,speed=5;
+      if(this.move.active){x=this.move.x;y=this.move.y;speed=8;}
+      else{x=(this.keys.d||this.keys.arrowright?1:0)-(this.keys.a||this.keys.arrowleft?1:0);y=(this.keys.s||this.keys.arrowdown?1:0)-(this.keys.w||this.keys.arrowup?1:0);const d=R.direction(x,y);if(d){x=d.x;y=d.y;}}
+      R.movePlayer(this.player,x*speed*dt,y*speed*dt);this.sendPosition(now);
+    }
+    for(const p of [...this.otherPlayers.values(),...this.bots.values()]){const alpha=1-Math.pow(.72,dt);if(Math.hypot(p.targetX-p.x,p.targetY-p.y)>160){p.x=p.targetX;p.y=p.targetY;}else{p.x+=(p.targetX-p.x)*alpha;p.y+=(p.targetY-p.y)*alpha;}}
+    for(const p of [...this.otherPlayers.values(),...this.bots.values(),...(this.player?[this.player]:[])])this.updatePose(p,dt);
+    for(const [id,p] of this.projectiles)if(!R.stepProjectile(p,dt))this.projectiles.delete(id);
+    this.particles=this.particles.filter(p=>p.life>0);for(const p of this.particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;}
+    if(!this.lastHud||now-this.lastHud>150){this.lastHud=now;this.updateHud();if(this.player)this.drawMinimap();}
+    this.render();requestAnimationFrame(t=>this.loop(t));
+  }
+  updateHud(){
+    const count=this.otherPlayers.size+(this.player?1:0);
+    $('menuCount').textContent=count;$('onlineCount').textContent=count;$('botCount').textContent=this.bots.size;
+    if(this.player){const hp=Math.max(0,this.player.hp);$('healthNumber').textContent=hp+' / 10';$('healthFill').style.width=hp*10+'%';$('healthFill').parentElement.setAttribute('aria-valuenow',String(hp));$('streakCount').textContent=this.player.streak||0;$('botKillCount').textContent=this.player.botsDefeated||0;}
+    const recent=this.killFeed.filter(m=>Date.now()-m.time<6500).slice(0,4);this.killFeed=recent;
+    const feed=$('killFeed'),signature=recent.map(m=>m.text).join('|');
+    if(signature!==this.feedSignature){this.feedSignature=signature;feed.replaceChildren(...recent.map(m=>{const text=document.createElement('div');text.className='kill-message';text.textContent=m.text;return text;}));}
+  }
+  burst(x,y,color,count){
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    for(let i=0;i<count;i++){const a=Math.random()*Math.PI*2,speed=1+Math.random()*4;this.particles.push({x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,life:12+Math.random()*15,color});}
+    if(this.particles.length>180)this.particles.splice(0,this.particles.length-180);
+  }
+  drawMinimap(){
+    const ctx=this.miniCtx,s=this.mini.width/R.MAP_WIDTH;
+    ctx.fillStyle='#0a1420';ctx.fillRect(0,0,this.mini.width,this.mini.height);
+    ctx.fillStyle='#34495e';for(const w of R.walls)ctx.fillRect(w.x*s,w.y*s,w.w*s,w.h*s);
+    for(const p of this.otherPlayers.values()){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x*s,p.y*s,3,0,Math.PI*2);ctx.fill();}
+    for(const b of this.bots.values()){ctx.fillStyle='#ffac55';const x=b.x*s,y=b.y*s;ctx.beginPath();ctx.moveTo(x,y-3.5);ctx.lineTo(x+3.5,y);ctx.lineTo(x,y+3.5);ctx.lineTo(x-3.5,y);ctx.closePath();ctx.fill();}
+    if(this.player){ctx.fillStyle='#e6fbff';ctx.beginPath();ctx.arc(this.player.x*s,this.player.y*s,4,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#65e7ef';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(this.player.x*s,this.player.y*s,6,0,Math.PI*2);ctx.stroke();}
+  }
+  render(){
+    const ctx=this.ctx,{w,h,dpr}=this.size,focus=this.player||this.otherPlayers.values().next().value||{x:600,y:600};
+    const scale=Math.min(1.08,Math.max(.6,Math.min(w,h)/660));this.camera={x:focus.x,y:focus.y,scale};
+    ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#07111b';ctx.fillRect(0,0,w,h);ctx.save();
+    ctx.translate(w/2,h/2);ctx.scale(scale,scale);ctx.translate(-focus.x,-focus.y);
+    const terrain=ctx.createLinearGradient(0,0,R.MAP_WIDTH,R.MAP_HEIGHT);terrain.addColorStop(0,'#23394b');terrain.addColorStop(.5,'#182e3e');terrain.addColorStop(1,'#203245');
+    ctx.fillStyle=terrain;ctx.fillRect(0,0,R.MAP_WIDTH,R.MAP_HEIGHT);
+    ctx.lineWidth=1;ctx.strokeStyle='#8dc6da18';ctx.beginPath();
+    for(let x=0;x<=R.MAP_WIDTH;x+=50){ctx.moveTo(x,0);ctx.lineTo(x,R.MAP_HEIGHT);}
+    for(let y=0;y<=R.MAP_HEIGHT;y+=50){ctx.moveTo(0,y);ctx.lineTo(R.MAP_WIDTH,y);}ctx.stroke();
+    ctx.strokeStyle='#6ab6cb';ctx.lineWidth=4;ctx.strokeRect(0,0,R.MAP_WIDTH,R.MAP_HEIGHT);
+    for(const wall of R.walls)this.drawWall(ctx,wall);
+    for(const b of this.bots.values())this.drawPlayer(ctx,b,false);
+    for(const p of this.otherPlayers.values())this.drawPlayer(ctx,p,false);
+    if(this.player)this.drawPlayer(ctx,this.player,true);
+    for(const p of this.projectiles.values())this.drawProjectile(ctx,p);
+    for(const p of this.particles){ctx.globalAlpha=Math.min(1,p.life/15);ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,3,3);}ctx.globalAlpha=1;
+    ctx.restore();
+    const vignette=ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.27,w/2,h/2,Math.max(w,h)*.7);vignette.addColorStop(0,'#0000');vignette.addColorStop(1,'#0109129c');ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
+    if(this.player&&this.mouse.active&&!this.touchAim){
+      ctx.strokeStyle='#b9f6ffb3';ctx.lineWidth=1.3;const x=this.mouse.x,y=this.mouse.y;ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.moveTo(x-15,y);ctx.lineTo(x-7,y);ctx.moveTo(x+7,y);ctx.lineTo(x+15,y);ctx.moveTo(x,y-15);ctx.lineTo(x,y-7);ctx.moveTo(x,y+7);ctx.lineTo(x,y+15);ctx.stroke();
+    }
+  }
+  drawWall(ctx,w){
+    ctx.fillStyle='#091522a8';ctx.fillRect(w.x+5,w.y+7,w.w,w.h);
+    const g=ctx.createLinearGradient(w.x,w.y,w.x,w.y+w.h);g.addColorStop(0,'#526879');g.addColorStop(.15,'#354b5e');g.addColorStop(1,'#253a4c');ctx.fillStyle=g;ctx.fillRect(w.x,w.y,w.w,w.h);
+    ctx.strokeStyle='#0d1b2a';ctx.lineWidth=3;ctx.strokeRect(w.x,w.y,w.w,w.h);ctx.strokeStyle='#738b9b';ctx.lineWidth=2;ctx.strokeRect(w.x+3,w.y+3,w.w-6,w.h-6);
+    ctx.fillStyle='#ffb65b';for(const x of [w.x+6,w.x+w.w-9])for(const y of [w.y+6,w.y+w.h-9])ctx.fillRect(x,y,3,3);
+    ctx.strokeStyle='#16253688';ctx.lineWidth=1;for(let y=w.y+32;y<w.y+w.h-15;y+=32){ctx.beginPath();ctx.moveTo(w.x+5,y);ctx.lineTo(w.x+w.w-5,y);ctx.stroke();}
+  }
+  updatePose(p,dt){
+    let pose=this.poses.get(p.id);
+    if(!pose){pose={x:p.x,y:p.y,yaw:Math.atan2(p.directionY,p.directionX),cycle:0,motion:0};this.poses.set(p.id,pose);return;}
+    const dx=p.x-pose.x,dy=p.y-pose.y,dist=Math.hypot(dx,dy);
+    pose.x=p.x;pose.y=p.y;
+    if(dist>100){pose.motion=0;pose.cycle=0;return;}
+    const moving=dist>.07;
+    const target=moving?Math.atan2(dy,dx):pose.yaw;
+    const angle=Math.atan2(Math.sin(target-pose.yaw),Math.cos(target-pose.yaw));
+    pose.yaw+=angle*(1-Math.pow(.72,dt));
+    pose.motion+=(Number(moving)-pose.motion)*(1-Math.pow(.68,dt));
+    // A full gait cycle is determined by actual distance travelled, not aiming or FPS.
+    if(moving)pose.cycle=(pose.cycle+dist/(p.kind==='bot'?30:40))%1;
+  }
+  drawSpiderLegs(ctx,pose,color){
+    ctx.save();ctx.rotate(pose.yaw);
+    for(const front of [-1,1])for(const side of [-1,1]){
+      // Diagonal pairs alternate between a planted stance and an elevated swing.
+      const cycle=(pose.cycle+(front===side?0:.5))%1;
+      const swing=cycle>.62,progress=swing?(cycle-.62)/.38:cycle/.62;
+      const stride=(swing?-12+24*progress:12-24*progress)*pose.motion;
+      const lift=swing?Math.sin(progress*Math.PI)*7*pose.motion:0;
+      const hx=front*10,hy=side*11,kx=front*19+stride*.45,ky=side*(22+lift*.25);
+      const fx=front*27+stride,fy=side*(29-lift*.25);
+      ctx.lineCap='round';ctx.lineJoin='round';
+      ctx.strokeStyle='#061019a0';ctx.lineWidth=8;ctx.beginPath();ctx.moveTo(hx+2,hy+3);ctx.lineTo(kx+2,ky+3);ctx.lineTo(fx+2,fy+3);ctx.stroke();
+      // Raised metallic femur and narrow articulated tibia.
+      ctx.strokeStyle='#101d2c';ctx.lineWidth=9;ctx.beginPath();ctx.moveTo(hx,hy);ctx.lineTo(kx,ky);ctx.stroke();
+      ctx.strokeStyle='#758c9d';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(hx,hy);ctx.lineTo(kx,ky);ctx.stroke();
+      ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(hx,hy);ctx.lineTo(kx,ky);ctx.stroke();
+      ctx.strokeStyle='#06101c';ctx.lineWidth=7;ctx.beginPath();ctx.moveTo(kx,ky);ctx.lineTo(fx,fy);ctx.stroke();
+      ctx.strokeStyle='#4a6478';ctx.lineWidth=3.4;ctx.beginPath();ctx.moveTo(kx,ky);ctx.lineTo(fx,fy);ctx.stroke();
+      ctx.fillStyle='#101e2d';ctx.beginPath();ctx.arc(kx,ky,4.5,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#a0b5c3';ctx.lineWidth=1.3;ctx.stroke();ctx.fillStyle=color;ctx.beginPath();ctx.arc(kx,ky,1.8,0,Math.PI*2);ctx.fill();
+      // Two-pronged pointed toe, with a bright tip on the lifted foot.
+      ctx.fillStyle=lift>2?'#b5e5ee':'#516b7c';ctx.strokeStyle='#0a1623';ctx.lineWidth=1.4;
+      ctx.beginPath();ctx.moveTo(fx-front*3,fy-side*2);ctx.lineTo(fx+front*6,fy+side*4);ctx.lineTo(fx-front*2,fy+side*2);ctx.lineTo(fx-front*6,fy+side*5);ctx.closePath();ctx.fill();ctx.stroke();
+    }
+    ctx.restore();
+  }
+  drawPlayer(ctx,p,self){
+    const isBot=p.kind==='bot',scale=isBot?.72:1;
+    const pose=this.poses.get(p.id)||{yaw:Math.atan2(p.directionY,p.directionX),cycle:0,motion:0};
+    ctx.save();ctx.translate(p.x,p.y);ctx.scale(scale,scale);
+    if(isBot&&p.charging){
+      ctx.save();ctx.rotate(Math.atan2(p.directionY,p.directionX));
+      ctx.strokeStyle='rgba(255,169,78,.45)';ctx.setLineDash([5,6]);ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(20,0);ctx.lineTo(65,0);ctx.stroke();ctx.setLineDash([]);
+      ctx.restore();
+      ctx.strokeStyle='#ffc278';ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(0,0,35,-Math.PI/2,-Math.PI/2+Math.PI*2*R.clamp(p.chargeProgress||0,.05,1));ctx.stroke();
+    }
+    ctx.fillStyle='#06121c66';ctx.beginPath();ctx.ellipse(2,4,29,22,0,0,Math.PI*2);ctx.fill();
+    if(self){ctx.strokeStyle='#9cf5fb70';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(0,0,20,0,Math.PI*2);ctx.stroke();}
+    this.drawSpiderLegs(ctx,pose,p.color);
+    // Chassis follows locomotion; turret itself can rotate independently to aim.
+    ctx.save();ctx.rotate(pose.yaw);ctx.fillStyle='#101e2c';ctx.strokeStyle='#657e92';ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(18,0);ctx.lineTo(12,13);ctx.lineTo(-12,15);ctx.lineTo(-18,0);ctx.lineTo(-12,-15);ctx.lineTo(12,-13);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle=p.color;for(const y of [-10,10]){ctx.fillRect(-12,y-2,6,4);ctx.fillRect(7,y-2,6,4);}
+    ctx.restore();ctx.rotate(Math.atan2(p.directionY,p.directionX));
+    ctx.fillStyle='#0b1925';ctx.strokeStyle='#879dab';ctx.lineWidth=2;ctx.fillRect(5,-5,25,10);ctx.strokeRect(5,-5,25,10);
+    ctx.fillStyle=p.color;ctx.fillRect(25,-3,5,6);
+    const g=ctx.createRadialGradient(-6,-7,2,0,0,15);g.addColorStop(0,'#e9f9ff');g.addColorStop(.24,p.color);g.addColorStop(.78,p.color);g.addColorStop(1,'#172a3a');
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,15,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#d4e7f0b0';ctx.lineWidth=1.6;ctx.stroke();
+    ctx.fillStyle='#102330';ctx.beginPath();ctx.arc(0,0,7.5,0,Math.PI*2);ctx.fill();ctx.strokeStyle=p.color;ctx.lineWidth=1.5;ctx.stroke();
+    ctx.fillStyle=isBot&&p.charging?'#fff4bc':'#dff9ff';ctx.fillRect(2,-2,16,4);ctx.restore();
+    const y=p.y-36*scale,barW=isBot?28:44;
+    ctx.textAlign='center';ctx.font=(isBot?'600 10px':'600 12px')+' sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#07131c';ctx.strokeText(p.displayName,p.x,y-5);ctx.fillStyle=isBot?'#ffc582':'#f2f8ff';ctx.fillText(p.displayName,p.x,y-5);
+    ctx.fillStyle='#091721';ctx.fillRect(p.x-barW/2,y,barW,4);ctx.fillStyle=isBot?'#ffac55':p.hp>4?'#6befac':'#ff896f';ctx.fillRect(p.x-barW/2,y,barW*Math.max(0,p.hp)/(p.maxHp||10),4);
+  }
+  drawProjectile(ctx,p){
+    ctx.save();const color=p.color||'#ffae6b',length=14+p.speed*1.8;ctx.lineCap='round';ctx.strokeStyle=color;ctx.globalAlpha=.45;ctx.lineWidth=p.radius*1.3;ctx.beginPath();ctx.moveTo(p.x-p.directionX*length,p.y-p.directionY*length);ctx.lineTo(p.x,p.y);ctx.stroke();ctx.globalAlpha=1;ctx.fillStyle=color;ctx.shadowColor=color;ctx.shadowBlur=12;ctx.beginPath();ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='#f9ffff';ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,p.radius*.42),0,Math.PI*2);ctx.fill();ctx.restore();
   }
 }
-
-class Player {
-  constructor(x, y, color = '#3498db', id = '', hp = 10) {
-    this.x = x;
-    this.y = y;
-    // 🔥 新增：記錄插值用的目標座標，初始值等於出生座標
-    this.targetX = x;
-    this.targetY = y;
-    
-    this.radius = 20;
-    this.color = color;
-    this.directionX = 0;
-    this.directionY = 0;
-    this.id = id;
-    this.hp = hp;
-  }
-
-  move(dx, dy) {
-    const game = window.game;
-    if (game) {
-      //🔥 新增：玩家與牆壁的碰撞偵測
-      let nextX = this.x + dx;
-      let nextY = this.y + dy;
-
-      for (let w of game.walls) {
-        // 檢查 X 軸移動是否會撞牆
-        if (nextX + this.radius > w.x && nextX - this.radius < w.x + w.w &&
-            this.y + this.radius > w.y && this.y - this.radius < w.y + w.h) {
-          dx = 0; // 撞牆則取消該方向移動
-        }
-        // 檢查 Y 軸移動是否會撞牆
-        if (this.x + this.radius > w.x && this.x - this.radius < w.x + w.w &&
-            nextY + this.radius > w.y && nextY - this.radius < w.y + w.h) {
-          dy = 0; // 撞牆則取消該方向移動
-        }
-      }
-
-      this.x += dx;
-      this.y += dy;
-
-      this.x = Math.max(this.radius, Math.min(game.mapWidth - this.radius, this.x));
-      this.y = Math.max(this.radius, Math.min(game.mapHeight - this.radius, this.y));
-    }
-  }
-
-  setDirection(dx, dy) {
-    const len = Math.sqrt(dx * dx + dy * dy);
-    if (len > 0) {
-      this.directionX = dx / len;
-      this.directionY = dy / len;
-    }
-  }
-
-  render(ctx) {
-    ctx.fillStyle = this.color;
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#2c3e50';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.strokeStyle = '#2c3e50';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(this.x, this.y);
-    ctx.lineTo(
-      this.x + this.directionX * this.radius * 1.5,
-      this.y + this.directionY * this.radius * 1.5
-    );
-    ctx.stroke();
-    if (this.id) {
-      ctx.fillStyle = 'white';
-      ctx.font = '14px Arial';
-      ctx.textAlign = 'center';
-      ctx.fillText(hideDefInName(this.id), this.x, this.y - this.radius - 10);
-    }
-    // 血條（可選）
-    const barW = 40, barH = 6;
-    const hpPct = Math.max(0, Math.min(1, (this.hp ?? 10) / 10));
-    const barY = this.y - this.radius - 7;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(this.x - barW/2, barY, barW, barH);
-    ctx.fillStyle = '#27ae60';
-    ctx.fillRect(this.x - barW/2, barY, barW * hpPct, barH);
-  }
-}
-
-class Projectile {
-  constructor(x, y, directionX, directionY, playerId,radius = 5, speed = 10, id = null) {
-    this.x = x;
-    this.y = y;
-    this.radius = radius;
-    this.speed = speed;
-    this.directionX = directionX;
-    this.directionY = directionY;
-    this.color = '#e74c3c';
-    this.playerId = playerId;
-    this.id = id;
-  }
-
-  update() {
-    this.x += this.directionX * this.speed;
-    this.y += this.directionY * this.speed;
-  }
-
-  render(ctx) {
-    ctx.fillStyle = this.color;
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#c0392b';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-}
-
-window.game = new Game();
+window.game=new Game();

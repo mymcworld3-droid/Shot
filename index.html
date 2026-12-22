@@ -1,41 +1,55 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>chjhs shooter</title>
-  <link href="style.css" rel="stylesheet" type="text/css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b121b">
+  <title>破炮塔大戰 · Shot</title>
+  <link href="/style.css" rel="stylesheet">
 </head>
 <body>
-  <!-- ✅ 將 canvas 拉出來，作為永遠的背景 -->
-  <canvas id="gameCanvas"></canvas>
-
-  <!-- 主頁面 -->
-  <div id="mainMenu" class="screen">
-    <div class="menu-container">
-      <h1>破炮塔大戰</h1>
-      <input type="text" id="playerIdInput" placeholder="輸入你的暱稱" maxlength="12" />
-      
-      <div class="color-picker" id="colorPicker">
-        <div class="color-option selected" data-color="#3498db" style="background-color: #3498db;"></div>
-        <div class="color-option" data-color="#e74c3c" style="background-color: #e74c3c;"></div>
-        <div class="color-option" data-color="#2ecc71" style="background-color: #2ecc71;"></div>
-        <div class="color-option" data-color="#f1c40f" style="background-color: #f1c40f;"></div>
-        <div class="color-option" data-color="#9b59b6" style="background-color: #9b59b6;"></div>
+  <canvas id="gameCanvas" aria-label="炮塔對戰戰場"></canvas>
+  <main id="mainMenu" class="screen">
+    <div class="menu-shell">
+      <section class="hero" aria-label="破炮塔大戰封面">
+        <div class="hero-top"><span class="brand-mark" aria-hidden="true">✦</span><strong>SHOT</strong><span class="hero-online"><i></i><span id="menuCount">0</span> 位玩家在場</span></div>
+        <div class="hero-bottom"><p class="eyebrow">多人即時對戰</p><h1>破炮塔<br>大戰<span>.</span></h1><p class="hero-description">操控四足炮塔，躲避巡防機，利用牆面反彈挑戰對手。</p></div>
+      </section>
+      <section class="menu-container" aria-labelledby="join-title">
+        <h2 id="join-title">進入戰場</h2>
+        <p id="menuNotice" class="menu-notice" hidden></p>
+        <form id="joinForm">
+          <label for="playerIdInput">玩家暱稱</label>
+          <input id="playerIdInput" type="text" placeholder="輸入暱稱（可留空）" maxlength="12" autocomplete="nickname">
+          <fieldset><legend>炮塔外觀</legend><div class="color-picker" id="colorPicker">
+            <button type="button" aria-label="藍色炮塔" aria-pressed="true" class="color-option selected" data-color="#3498db" style="--paint:#3498db;"></button>
+            <button type="button" aria-label="紅色炮塔" aria-pressed="false" class="color-option" data-color="#e74c3c" style="--paint:#e74c3c;"></button>
+            <button type="button" aria-label="綠色炮塔" aria-pressed="false" class="color-option" data-color="#2ecc71" style="--paint:#2ecc71;"></button>
+            <button type="button" aria-label="黃色炮塔" aria-pressed="false" class="color-option" data-color="#f1c40f" style="--paint:#f1c40f;"></button>
+            <button type="button" aria-label="紫色炮塔" aria-pressed="false" class="color-option" data-color="#9b59b6" style="--paint:#9b59b6;"></button>
+          </div></fieldset>
+          <button id="startBtn" class="start-button" type="submit" disabled><span class="start-art" aria-hidden="true"></span><span>開始遊戲</span><span aria-hidden="true">→</span></button>
+        </form>
+        <div class="connection" id="connection-status" role="status"><i></i><span>正在連線…</span></div>
+        <div class="controls-guide"><h3>操作方式</h3><p class="desktop-guide"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 移動 · 滑鼠瞄準並點擊射擊</p><p class="touch-guide">左側搖桿移動 · 右側拖曳瞄準，放開發射</p><p>子彈遇牆會反彈，運用地形取勝。</p></div>
+      </section>
+    </div>
+  </main>
+  <section id="gameScreen" class="screen hidden" aria-label="遊戲畫面">
+    <header class="battle-hud">
+      <div class="health-panel hud-panel">
+        <div class="hud-name"><span class="player-color" id="hudColor"></span><strong id="hudName">玩家</strong><span class="health-number" id="healthNumber">10 / 10</span></div>
+        <div class="health-track" role="progressbar" aria-label="生命值" aria-valuemin="0" aria-valuemax="10" aria-valuenow="10"><div id="healthFill"></div></div>
+        <div class="hud-stats"><span>連續擊敗 <b id="streakCount">0</b></span><span>機器 <b id="botKillCount">0</b></span><span>在線 <b id="onlineCount">1</b></span><span class="enemy-stat">敵機 <b id="botCount">0</b></span></div>
       </div>
-
-      <button id="startBtn" class="start-button">開始遊戲</button>
-    </div>
-  </div>
-  <!-- 遊戲畫面 (現在只剩下虛擬搖桿等 UI) -->
-  <div id="gameScreen" class="screen hidden">
-    <div id="joystick" class="joystick" style="display:none;">
-      <div id="joystickKnob" class="joystick-knob"></div>
-    </div>
-  </div>
-
-  <!-- 提示盒 -->
-  <div id="tip-box"></div>
-
-  <script src="script.js"></script>
+      <button type="button" id="leaveBtn" class="leave-button">← 返回大廳</button>
+    </header>
+    <aside class="battle-right"><div class="minimap-panel hud-panel"><span>戰場雷達</span><canvas id="minimap" width="150" height="150" aria-label="戰場小地圖"></canvas></div><div id="killFeed" class="kill-feed" aria-live="polite"></div></aside>
+    <div class="battle-hint" id="battleHint">WASD 移動 · 點擊射擊</div>
+    <div id="joystick" class="joystick move-stick"><div class="stick-ring" aria-hidden="true"></div><div id="joystickKnob" class="joystick-knob" aria-hidden="true"></div><span>移動</span></div>
+    <div id="aimJoystick" class="joystick aim-stick"><div class="stick-ring" aria-hidden="true"></div><div id="aimKnob" class="joystick-knob" aria-hidden="true">✛</div><span>瞄準 / 發射</span></div>
+  </section>
+  <script src="/rules.js"></script>
+  <script src="/script.js"></script>
 </body>
+</html>

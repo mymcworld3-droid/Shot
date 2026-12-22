@@ -1,0 +1,51 @@
+/* Shared arena geometry and deterministic ricochet rules. */
+(function (root, factory) {
+  const rules = factory();
+  if (typeof module === 'object' && module.exports) module.exports = rules;
+  else root.ShotRules = rules;
+})(typeof window === 'undefined' ? globalThis : window, function () {
+  const MAP_WIDTH = 1200, MAP_HEIGHT = 1200, PLAYER_RADIUS = 20;
+  const walls = [{x:150,y:150,w:200,h:50},{x:850,y:150,w:200,h:50},{x:150,y:1000,w:200,h:50},{x:850,y:1000,w:200,h:50},{x:550,y:400,w:100,h:400},{x:250,y:500,w:50,h:200},{x:900,y:500,w:50,h:200}];
+  const colors = ['#3498db','#e74c3c','#2ecc71','#f1c40f','#9b59b6'];
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  function direction(dx,dy) {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+    const length = Math.hypot(dx,dy);
+    return length > 0.0001 ? {x:dx/length,y:dy/length} : null;
+  }
+  function playerBlocked(x,y) {
+    return x < PLAYER_RADIUS || y < PLAYER_RADIUS || x > MAP_WIDTH-PLAYER_RADIUS || y > MAP_HEIGHT-PLAYER_RADIUS ||
+      walls.some(w=>x+PLAYER_RADIUS>w.x && x-PLAYER_RADIUS<w.x+w.w && y+PLAYER_RADIUS>w.y && y-PLAYER_RADIUS<w.y+w.h);
+  }
+  function movePlayer(p,dx,dy) {
+    // Substeps keep large deltas (e.g. a slow frame) from tunnelling through a wall.
+    const count = Math.max(1,Math.ceil(Math.hypot(dx,dy)/8));
+    for(let i=0;i<count;i++){
+      const x=clamp(p.x+dx/count,PLAYER_RADIUS,MAP_WIDTH-PLAYER_RADIUS);
+      if(!playerBlocked(x,p.y))p.x=x;
+      const y=clamp(p.y+dy/count,PLAYER_RADIUS,MAP_HEIGHT-PLAYER_RADIUS);
+      if(!playerBlocked(p.x,y))p.y=y;
+    }
+    return p;
+  }
+  function bulletBlocked(x,y) {
+    return x<0 || y<0 || x>MAP_WIDTH || y>MAP_HEIGHT || walls.some(w=>x>w.x&&x<w.x+w.w&&y>w.y&&y<w.y+w.h);
+  }
+  function stepProjectile(p,frames=1) {
+    p.bounces ||= 0;
+    p.x += p.directionX * p.speed * frames;
+    if(bulletBlocked(p.x,p.y)){
+      p.directionX *= -1; p.x += p.directionX*p.speed*frames*2; p.bounces++;
+    }
+    p.y += p.directionY * p.speed * frames;
+    if(bulletBlocked(p.x,p.y)){
+      p.directionY *= -1; p.y += p.directionY*p.speed*frames*2; p.bounces++;
+    }
+    return p.bounces<=2;
+  }
+  function hiddenName(name){return String(name||'').replace(/def/gi,'').trim()||'玩家';}
+  function spaced(name){return name.startsWith('    ')&&name.endsWith('    ');}
+  function ex(name){return /^ex/i.test(name);}
+  function abilities(name){return {damage:spaced(name)?18:ex(name)?7:10,radius:spaced(name)?10:5,speed:ex(name)?6:10,spread:ex(name)?4:1,defense:/def/i.test(name)};}
+  return {MAP_WIDTH,MAP_HEIGHT,PLAYER_RADIUS,walls,colors,clamp,direction,playerBlocked,movePlayer,stepProjectile,hiddenName,abilities};
+});
