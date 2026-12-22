@@ -1,10 +1,10 @@
 'use strict';
 const R=window.ShotRules;
 const $=id=>document.getElementById(id);
-// Viewer-relative colors never depend on the selected hull color.
+// Self shots stay cyan; hostile rounds retain the firing hull color with a red core.
 const OWN_SHOT={body:'#43d7ff',core:'#edfdff',edge:'#c5f8ff',trail:'#58cfff'};
-const ENEMY_SHOT={body:'#ff6249',core:'#fff0cf',edge:'#ffc473',trail:'#ff754e'};
-const BOT_SHOT={body:'#c879ff',core:'#f8e4ff',edge:'#e4afff',trail:'#b568ff'};
+const HOSTILE_CORE='#ff3348';
+const HOSTILE_FALLBACK='#ff6249';
 class Game {
   constructor(){
     this.canvas=$('gameCanvas');this.ctx=this.canvas.getContext('2d');
@@ -617,19 +617,25 @@ class Game {
     ctx.fillStyle='#091721';ctx.fillRect(p.x-barW/2,y,barW,4);ctx.fillStyle=boss?'#e77dff':isBot?p.color:p.hp>(p.maxHp||10)*.4?'#6befac':'#ff896f';ctx.fillRect(p.x-barW/2,y,barW*Math.max(0,p.hp)/(p.maxHp||10),4);
   }
   isOwnProjectile(p){return !!this.playerNetId&&p.playerId===this.playerNetId;}
-  projectileLook(p){return this.isOwnProjectile(p)?OWN_SHOT:p.source==='bot'?BOT_SHOT:ENEMY_SHOT;}
+  projectileLook(p){
+    if(this.isOwnProjectile(p))return OWN_SHOT;
+    // The server includes the firing turret's hull color even if its owner
+    // is temporarily off-screen. Never use the viewer's selected color.
+    const color=typeof p.color==='string'&&/^#[0-9a-f]{6}$/i.test(p.color)?p.color:HOSTILE_FALLBACK;
+    return {body:color,core:HOSTILE_CORE,edge:color,trail:color};
+  }
   drawProjectile(ctx,p){
     const own=this.isOwnProjectile(p),look=this.projectileLook(p),r=p.radius;
     const length=14+p.speed*1.8;
     ctx.save();ctx.translate(p.x+(p.offsetX||0),p.y+(p.offsetY||0));ctx.rotate(Math.atan2(p.directionY,p.directionX));
-    // Cyan for self, orange-red for rival players, violet for NPCs.
+    // Cyan for self; hostile trails, bodies and warning outlines match their turret.
     ctx.lineCap='round';ctx.strokeStyle=look.trail;ctx.globalAlpha=own?.48:.65;ctx.lineWidth=r*(own?1.25:1.5);
     ctx.beginPath();ctx.moveTo(-length,0);ctx.lineTo(0,0);ctx.stroke();
     ctx.globalAlpha=1;
     // The solid round core corresponds to the projectile's actual collision radius.
     ctx.fillStyle=look.body;ctx.shadowColor=look.body;ctx.shadowBlur=own?7:9;
     ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
-    ctx.fillStyle=look.core;ctx.beginPath();ctx.arc(0,0,Math.max(1.6,r*.42),0,Math.PI*2);ctx.fill();
+    ctx.fillStyle=look.core;ctx.beginPath();ctx.arc(0,0,Math.max(1.6,r*(own?.42:.59)),0,Math.PI*2);ctx.fill();
     ctx.strokeStyle=look.edge;ctx.lineWidth=own?1.2:1.6;
     ctx.beginPath();
     if(own){ctx.arc(0,0,r+.4,0,Math.PI*2);}

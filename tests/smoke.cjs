@@ -57,28 +57,36 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   // Isolate forged hits from all legitimate combat.
   const aid=await desktop.evaluate(()=>game.playerNetId);
   const bid=await mobile.evaluate(()=>game.playerNetId);
-  // Render both clients' viewpoints using identical hull colors. Ownership,
-  // not color or pending/confirmed network state, determines the visual.
+  // Render from both clients' viewpoints. Every hostile round has a red core
+  // and the firing turret's exact body color, including similarly blue hulls.
   for(const [page,own,enemy] of [[desktop,aid,bid],[mobile,bid,aid]]){
     const result=await page.evaluate(({own,enemy})=>{
       const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
       const ctx=canvas.getContext('2d');
-      function draw(playerId,pending=false,source='player'){
+      function draw(playerId,color,pending=false,source='player'){
         ctx.clearRect(0,0,64,64);
-        game.drawProjectile(ctx,{playerId,pending,source,x:32,y:32,directionX:1,directionY:0,speed:7,radius:8,color:'#e74c3c'});
-        return {body:Array.from(ctx.getImageData(37,32,1,1).data),outline:Array.from(ctx.getImageData(32,42,1,1).data)};
+        const p={playerId,pending,source,x:32,y:32,directionX:1,directionY:0,speed:7,radius:8,color};
+        game.drawProjectile(ctx,p);
+        const pixel=(x,y)=>Array.from(ctx.getImageData(x,y,1,1).data);
+        return {core:pixel(32,32),body:pixel(38,32),outline:pixel(32,42),look:game.projectileLook(p)};
       }
-      return {own:draw(own),pending:draw(own,true),enemy:draw(enemy),bot:draw('bot-render-test',false,'bot'),boss:draw('boss-render-test',false,'bot')};
+      const enemyColors=ShotRules.colors.map(color=>({color,...draw(enemy,color)}));
+      const bots=['#ffac55','#65d8bf','#e8d47b','#b99bff','#ed6cff'].map((color,i)=>({color,...draw('bot-render-'+i,color,false,'bot')}));
+      return {own:draw(own,'#e74c3c'),pending:draw(own,'#e74c3c',true),ownOtherColor:draw(own,'#2ecc71'),enemyColors,bots,fallback:draw(enemy,undefined)};
     },{own,enemy});
     assert(result.own.body[2]>result.own.body[0],'own round is cyan');
-    assert(result.enemy.body[0]>result.enemy.body[2],'enemy round is red-orange');
     assert.deepEqual(result.pending,result.own,'own predicted round looks like confirmed round');
-    assert(result.bot.body[2]>result.bot.body[0]&&result.bot.body[0]>result.bot.body[1],'bot round is violet');
-    assert.notDeepEqual(result.bot.body,result.enemy.body,'NPC and player projectiles differ');
-    assert.notDeepEqual(result.bot.body,result.own.body,'NPC and own projectiles differ');
-    assert.deepEqual(result.boss,result.bot,'boss uses NPC warning color');
-    assert(result.bot.outline[3]>result.own.outline[3],'NPC also has hostile diamond outline');
-    assert(result.enemy.outline[3]>result.own.outline[3],'enemy diamond extends beyond round body');
+    assert.deepEqual(result.ownOtherColor,result.own,'own appearance is independent of hull color');
+    const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+    for(const shot of [...result.enemyColors,...result.bots]){
+      assert.deepEqual(shot.core,[255,51,72,255],'hostile core is red');
+      assert.deepEqual(shot.body,[...rgb(shot.color),255],'outer body matches turret color');
+      assert.equal(shot.look.edge,shot.color,'diamond matches turret color');
+      assert.equal(shot.look.trail,shot.color,'trail matches turret color');
+      assert(shot.outline[3]>result.own.outline[3],'hostile diamond extends beyond round body');
+    }
+    assert.deepEqual(result.fallback.core,[255,51,72,255],'missing color still has a red core');
+    assert.equal(result.fallback.look.body,'#ff6249');
   }
   const rogue=new WebSocket(BASE.replace('http','ws'));sockets.push(rogue);await new Promise(r=>rogue.once('open',r));
   rogue.send(JSON.stringify({type:'playerHit',playerId:aid,killerId:bid}));
